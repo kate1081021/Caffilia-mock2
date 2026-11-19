@@ -432,7 +432,7 @@
   // ---------------------------------------------------------------
   // 途中の見せ方（オーナー 11/16。試作）: 魔法が触れた瞬間を、触れた順に記す（ctx.trace → cast の出来事の trace）。画面はこれを順に再生する（ui.js の midPlay）
   //   1つの瞬間 = { by: 何が触れたか（魔法の名前。風に運ばれて流れる炎も 'fire'）, dir: どちらへ進んでいたか, what: 何をしたか, at: 触れたマス, cells: [{ x, y, from, to }] }
-  //   what: cast 形のマスに同時に触れた／pass 吹き抜けた／stop ぶつかって止まった／fan 炎や火山に当たった／swell 炎がふくらんだ／spread 炎が流れて触れた／kindle 山脈に火が点いた
+  //   what: cast 形のマスに同時に触れた／pass 吹き抜けた／stop ぶつかって止まった／fan 炎や火山に当たった／swell 炎がふくらんだ／spread 炎が流れて触れた／kindle 山脈に火が点いた／burst 火山がまるごと吹き上がった／scatter 花びらが扇の1段に舞いこんだ
   //   fn の中でマスを変えると、変える前と後が from・to に入る。記すだけで、盤面の結果は変えない
   // ---------------------------------------------------------------
   function moment(s, ctx, by, dir, what, cells, fn, at) {
@@ -1030,6 +1030,25 @@
     return fin;
   }
 
+  // 途中の見せ方（段2）: 桜吹雪の瞬間。盤面を変え終えてから、変わる前（before）と後を並べて記す（記すだけで、結果は変えない）
+  //   burst: つながった火山（桜）がまるごと吹き上がり、山（丘）に戻る（風が当たったマスから）
+  //   scatter: 花びら（火の粉）が扇へ1段ずつ舞い散る。1段が1つの瞬間。積もるマス・当たった人は、その段で変わる
+  //   扇が火山の上に重なったマスは、吹き上がった（burst）あとの自然から始める
+  function tilesOf(s, cells) { var o = {}; cells.forEach(function (c) { o[key(c[0], c[1])] = getTile(s, c[0], c[1]); }); return o; }
+  function stormMoments(s, ctx, by, dir, at, comp, cells, rows, before) {
+    var blown = {};
+    comp.forEach(function (c) { blown[key(c[0], c[1])] = true; });
+    var cellOf = function (c, from) { return { x: c[0], y: c[1], from: from, to: getTile(s, c[0], c[1]) }; };
+    ctx.trace.push({ by: by, dir: dir, what: 'burst', at: [at[0], at[1]], cells: comp.map(function (c) { return cellOf(c, before[key(c[0], c[1])]); }) });
+    var byRow = {}, order = [];
+    cells.forEach(function (c, i) { var d = rows[i]; if (!byRow[d]) { byRow[d] = []; order.push(d); } byRow[d].push(c); });
+    order.forEach(function (d) {
+      var row = byRow[d], k = function (c) { return key(c[0], c[1]); };
+      ctx.trace.push({ by: by, dir: dir, what: 'scatter', at: row[Math.floor(row.length / 2)].slice(),
+        cells: row.map(function (c) { return cellOf(c, blown[k(c)] ? getTile(s, c[0], c[1]) : before[k(c)]); }) });
+    });
+  }
+
   // 【新案】桜吹雪: 風が火山に当たる（破壊3段目）
   //   花びら（sakura.petals が false なら火の粉）が風下へ扇形に舞い散る。つながった火山が多いほど強い。噴き終えた火山は冷えて山に戻る
   function doEruption(s, vx, vy, dir, ctx, ev) {
@@ -1061,21 +1080,22 @@
       lo = Math.min.apply(null, side); hi = Math.max.apply(null, side);
       depth += front - hitAlong;
     }
-    var cells = [];
+    var cells = [], rows = [];   // rows: そのマスが何段目か（途中の見せ方で、1段ずつ舞い散る）
     for (var d = 1; d <= depth; d++) {
       if (scaled) {
         // 向きの軸 hitAlong+d・横の軸 w のマス（F と R は直交する単位ベクトルなので、x = 軸×F ＋ 横×R）
         for (var w2 = lo - (d - 1); w2 <= hi + (d - 1); w2++) {
           var x2 = F.dx * (hitAlong + d) + Rx * w2, y2 = F.dy * (hitAlong + d) + Ry * w2;
-          if (inBounds(s, x2, y2)) cells.push([x2, y2]);
+          if (inBounds(s, x2, y2)) { cells.push([x2, y2]); rows.push(d); }
         }
         continue;
       }
       for (var w = -(d - 1); w <= d - 1; w++) {
         var x = vx + F.dx * d + Rx * w, y = vy + F.dy * d + Ry * w;
-        if (inBounds(s, x, y)) cells.push([x, y]);
+        if (inBounds(s, x, y)) { cells.push([x, y]); rows.push(d); }
       }
     }
+    var before = tilesOf(s, comp.concat(cells));   // 途中の見せ方: 変わる前の自然
     var inComp = function (c) { return comp.some(function (v) { return v[0] === c[0] && v[1] === c[1]; }); };
     var wideNote = scaled && comp.length > 1 ? '。火山の大きさの分、扇が広がった（' + cells.filter(function (c) { return !inComp(c); }).length + 'マス）' : '';
     var amount = B.eruption.base + comp.length * B.eruption.perVolcano;
@@ -1090,6 +1110,7 @@
       else if (t === 'thicket') setTile(s, c[0], c[1], 'fire');
     });
     comp.forEach(function (c) { setTile(s, c[0], c[1], kind === 'hillsakura' ? 'hill' : 'mountain'); });   // 散ると元の丘・山に戻る
+    stormMoments(s, ctx, pink ? 'petals' : 'fire', dir, [vx, vy], comp, cells, rows, before);
     var fin = { name: '桜吹雪', cells: cells, damage: amount, volcanoes: comp.length, pink: pink, dir: dir, origin: [vx, vy] };
     ctx.finishers.push(fin);
     ev.push({
@@ -1123,10 +1144,12 @@
       if (!any) break;
     }
     var amount = B.eruption.base + comp.length * B.eruption.perVolcano;
+    var before = tilesOf(s, comp.concat(cells));   // 途中の見せ方: 変わる前の自然
     comp.concat(cells).forEach(function (c) { var u = unitAt(s, c[0], c[1]); if (u) addHit(ctx, u, amount, 'finisher', c); });
     var petals = 0;
     cells.forEach(function (c) { if (getTile(s, c[0], c[1]) === 'empty') { setTile(s, c[0], c[1], 'petals'); petals++; } });
     comp.forEach(function (c) { setTile(s, c[0], c[1], 'mountain'); });
+    stormMoments(s, ctx, 'petals', dir, [vx, vy], comp, cells, wave, before);
     var fin = { name: '桜吹雪', cells: cells, damage: amount, volcanoes: comp.length, pink: true, dir: dir, origin: [vx, vy], source: comp };
     ctx.finishers.push(fin);
     ev.push({

@@ -3279,6 +3279,34 @@ test('山の頂上に水: 4方向へ同時に流れ下る（k 歩目どうしが
   eq(t.slice(5, 9).map(function (x) { return x.split(' ').pop(); }), ['#2', '#2', '#2', '#2'], '2歩目も同じ拍');
   eq(t.length, 9, '水1つと、川4本×2歩');
 });
+test('桜吹雪: 風が火山に当たる → 火山がまるごと吹き上がって山に戻る（burst）→ 花びらが扇へ1段ずつ舞い散る（scatter）', function () {
+  var s = board(['.......', '.V.....', '.V.....', '.......', '.......', '.......', '.......']);
+  var en = tough(s, R.addEnemy(s, 'fire', 3, 2));
+  var r = fire(s, R.addAlly(s, 'wind', 0, 1, 'right'), 'right');
+  eq(traceOf(r), [
+    'wind fan 1,1',
+    'petals burst 1,1 volcano>mountain 1,2 volcano>mountain',
+    'petals scatter 2,1 empty>petals 2,2 empty>petals',
+    'petals scatter 3,0 empty>petals 3,1 empty>petals 3,2 empty>petals 3,3 empty>petals',
+    'petals scatter 4,0 empty>petals 4,1 empty>petals 4,2 empty>petals 4,3 empty>petals 4,4 empty>petals'
+  ]);
+  var d = r.events.filter(function (x) { return x.type === 'damage' && x.id === en.id; })[0];
+  eq([d.at, d.when], [[3, 2], 3], '扇の2段目にいた敵は、2段目が舞う瞬間に当たる');
+});
+test('桜吹雪（盤の奥までの扇 toEdge）も同じ瞬間を記し、最後の瞬間の自然が結果の盤面と同じ', function () {
+  var keep = B.eruption.toEdge;
+  B.eruption.toEdge = true;
+  try {
+    var s = board(['.......', '.VV....', '.......', '.......', '.......', '.......', '.......']);
+    var r = fire(s, R.addAlly(s, 'wind', 0, 1, 'right'), 'right');
+    var t = traceOf(r);
+    eq(t.slice(0, 2), ['wind fan 1,1', 'petals burst 1,1 volcano>mountain 2,1 volcano>mountain']);
+    eq(t.slice(2).every(function (x) { return x.indexOf('petals scatter ') === 0; }) && t.length > 3, true, '扇が1段ずつ');
+    var last = {};
+    r.events.forEach(function (e) { (e.trace || []).forEach(function (m) { m.cells.forEach(function (c) { last[c.x + ',' + c.y] = c.to; }); }); });
+    Object.keys(last).forEach(function (k) { var p = k.split(','); eq(last[k], tile(r.state, +p[0], +p[1]), k); });
+  } finally { B.eruption.toEdge = keep; }
+});
 test('途中の見せ方を記しても、盤面の結果は変わらない（記すだけ）', function () {
   var s = board(['......', '.s.FF.', '......', '.MM...', '......', '......']);
   var r = fire(s, R.addAlly(s, 'wind', 0, 1, 'right'), 'right');

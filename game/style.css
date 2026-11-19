@@ -1478,6 +1478,10 @@ html.replaying .so-line.e-l { border-left-width: 5px; }
 /* 水: 流れるしずく（進む向きへ少し傾け、揺れる） */
 .mid-body.b-water .mb { font-size: calc(var(--cw) * .62); line-height: 1; filter: drop-shadow(0 0 4px #7dd3fc) drop-shadow(0 0 12px rgba(14, 165, 233, .85)); animation: midDrip .26s ease-in-out infinite alternate; }
 .mid-body.b-water .mb::before { content: '💧'; }
+/* 桜吹雪: 舞う花びら（くるくる回りながら扇へ舞いこむ） */
+.mid-body.b-petals .mb { font-size: calc(var(--cw) * .56); line-height: 1; filter: drop-shadow(0 0 4px #f9a8d4) drop-shadow(0 0 12px rgba(236, 72, 153, .7)); animation: midPetal .5s linear infinite; }
+.mid-body.b-petals .mb::before { content: '🌸'; }
+@keyframes midPetal { from { transform: rotate(0deg) translateY(-6%); } 50% { transform: rotate(180deg) translateY(6%); } to { transform: rotate(360deg) translateY(-6%); } }
 @keyframes midDrip { from { transform: rotate(calc(var(--rot) * .15)) scale(1, 1); } to { transform: rotate(calc(var(--rot) * .15)) scale(1.12, .9); } }
 .mid-body.b-ice .mb { --mc: #60a5fa; } .mid-body.b-ice .mb::after { content: '氷'; }
 .mid-body.b-thunder .mb { --mc: #eab308; } .mid-body.b-thunder .mb::after { content: '雷'; }
@@ -1502,6 +1506,10 @@ html.replaying .so-line.e-l { border-left-width: 5px; }
 .mid-burst.to-forest, .mid-burst.to-thicket { background: radial-gradient(circle, #f0fdf4 0 12%, #86efac 35%, rgba(34, 197, 94, .65) 55%, transparent 72%); }
 .mid-burst.to-mountain, .mid-burst.to-hill, .mid-burst.to-mud { background: radial-gradient(circle, #fafaf9 0 12%, #d6d3d1 35%, rgba(120, 113, 108, .65) 55%, transparent 72%); }
 .mid-burst.to-puddle, .mid-burst.to-river, .mid-burst.to-ice { background: radial-gradient(circle, #f0f9ff 0 12%, #bae6fd 35%, rgba(56, 189, 248, .65) 55%, transparent 72%); }
+.mid-burst.to-petals { background: radial-gradient(circle, #fff1f2 0 12%, #fbcfe8 35%, rgba(236, 72, 153, .55) 55%, transparent 72%); }
+/* 桜吹雪で火山（桜）が吹き上がる: 大きな桃色の光 */
+.mid-burst.from-volcano.to-mountain, .mid-burst.from-sakura.to-mountain, .mid-burst.from-hillsakura.to-hill { width: calc(var(--cw) * 1.7); height: calc(var(--cw) * 1.7); margin: calc(var(--cw) * -.85) 0 0 calc(var(--cw) * -.85);
+  background: radial-gradient(circle, #fff 0 10%, #fbcfe8 28%, rgba(236, 72, 153, .7) 48%, rgba(190, 24, 93, .3) 62%, transparent 74%); }
 .mid-burst.to-empty { background: radial-gradient(circle, rgba(255, 255, 255, .95) 0 15%, rgba(226, 232, 240, .55) 45%, transparent 70%); }
 /* 燃え上がる: 火の粉が立ちのぼる */
 .mid-spark { position: absolute; left: 50%; top: 50%; font-size: calc(var(--cw) * .42); line-height: 1; transform: translate(-50%, -50%); opacity: 0; pointer-events: none;

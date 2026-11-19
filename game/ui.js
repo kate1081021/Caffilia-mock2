@@ -580,10 +580,13 @@
   // 魔法の姿を触れるマスへ進める（かかる時間を返す）
   function midMove(mid, m) {
     var ms = midMs('moveMs'), at = m.at || [m.cells[0].x, m.cells[0].y];
-    if (m.what === 'cast') {   // 形のマスすべてに、術者の側から同時に現れる（1マスの形なら、その姿がそのまま先へ進める）
+    if (m.what === 'burst') return 40;   // 吹き上がりは、その場で（姿は進まない）
+    // cast: 形のマスすべてに、術者の側から同時に現れる（1マスの形なら、その姿がそのまま先へ進める）
+    // scatter: 扇の1段のマスすべてに、ひとつ手前から花びら（火の粉）が舞いこむ。舞い終えたら消える
+    if (m.what === 'cast' || m.what === 'scatter') {
       m.cells.forEach(function (c) {
         var b = midBody({ bodies: {}, els: mid.els }, m, [c.x, c.y]);
-        if (m.cells.length === 1) mid.bodies[bodyKey(m)] = b; else mid.loose.push(b);
+        if (m.what === 'cast' && m.cells.length === 1) mid.bodies[bodyKey(m)] = b; else mid.loose.push(b);
         midGlide(b, [c.x, c.y], ms);
       });
       return ms;
@@ -603,15 +606,20 @@
       midDrop(mid, bk, Math.round(ms * 0.6));
       return ms;
     }
+    if (m.what === 'burst') {   // つながった火山（桜）がまるごと吹き上がり、山（丘）に戻る。花びら（火の粉）が噴き上がる
+      ms = midMs('burstMs');
+      changed.forEach(function (c) { midBurst(c, ms, 0, m.by === 'petals' ? '🌸' : '✦'); });
+      return ms;
+    }
     ms = m.what === 'swell' ? midMs('swellMs') : changed.length ? midMs('changeMs') : midMs('touchMs');
     changed.forEach(function (c) { midBurst(c, ms, 0); });   // 止まった所（炎を消して止まる・足元が変わる など）も変わる
     if (m.what === 'swell') stamp('swell', ms);
     else if (m.what === 'fan' || m.what === 'stop') { stamp(m.what, ms); midDrop(mid, bk, ms); }
-    else if (m.what === 'cast') { mid.loose.forEach(function (lb) { midFadeEl(lb.el, ms); }); mid.loose = []; }
+    else if (m.what === 'cast' || m.what === 'scatter') { mid.loose.forEach(function (lb) { midFadeEl(lb.el, ms); }); mid.loose = []; }
     return ms;
   }
-  // 変わる瞬間の光（変わった先の自然の色）。炎・火山になったマスは火の粉
-  function midBurst(c, ms, delay) {
+  // 変わる瞬間の光（変わった先の自然の色）。炎・火山になったマスは火の粉。spark: 立ちのぼるものを決める（吹き上がる火山の花びら など）
+  function midBurst(c, ms, delay, spark) {
     var p = cellCenter(c.x, c.y);
     if (!p) return;
     var d = document.createElement('div');
@@ -620,10 +628,11 @@
     d.style.setProperty('--cw', cellW() + 'px');
     d.style.setProperty('--ms', ms + 'ms');
     d.style.animationDelay = delay + 'ms';
-    if (c.to === 'fire' || c.to === 'volcano') for (var k = 0; k < 3; k++) {
+    if (!spark && (c.to === 'fire' || c.to === 'volcano')) spark = c.to === 'fire' ? '🔥' : '✦';
+    if (spark) for (var k = 0; k < 3; k++) {
       var sp = document.createElement('span');
       sp.className = 'mid-spark';
-      sp.textContent = c.to === 'fire' ? '🔥' : '✦';
+      sp.textContent = spark;
       sp.style.setProperty('--dx', ((k - 1) * 30) + '%');
       sp.style.animationDelay = (delay + k * 70) + 'ms';
       d.appendChild(sp);
@@ -690,6 +699,7 @@
     { k: 'changeMs', name: '変わる', note: 'マスが変わる瞬間（燃え上がる など）', max: 2500 },
     { k: 'swellMs', name: 'ふくらむ', note: '風にあおられて炎がふくらむ', max: 2500 },
     { k: 'kindleMs', name: '火山になる', note: '山脈が火山になる', max: 2500 },
+    { k: 'burstMs', name: '吹き上がる', note: '桜吹雪で火山がまるごと吹き上がる', max: 2500 },
     { k: 'afterMs', name: '名前まで', note: '変わり終わってから決め手の名前まで', max: 2000 }
   ];
   var midTuneEl = null;
