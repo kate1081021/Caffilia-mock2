@@ -435,7 +435,23 @@
     app.busy = true;
     app.lastPlay = { prev: app.state, steps: steps, final: finalState };   // 途中の見せ方のパネル「もう一度見る」が使う
     app.playback = { steps: steps, i: 0, final: finalState, done: done, timer: null, charges: charges || null };
+    // 途中の見せ方を見せる発動なら、右上に「スキップ」（展示のタッチで飛ばす。オーナー 11/19）
+    midSkipBtn(!!midCfg().enabled && steps.some(function (st) { return st.events.some(function (e) { return e.trace && e.trace.length; }); }));
     nextStep();
+  }
+  // 「スキップ」ボタン（押すと、どのキーを押したときと同じく、発動の再生を最後まで飛ばす）
+  var midSkipEl = null;
+  function midSkipBtn(on) {
+    if (!midSkipEl && !on) return;
+    if (!midSkipEl) {
+      midSkipEl = document.createElement('button');
+      midSkipEl.type = 'button';
+      midSkipEl.id = 'mid-skip';
+      midSkipEl.addEventListener('click', function (e) { e.stopPropagation(); midSkipBtn(false); skipPlayback(); });
+      document.body.appendChild(midSkipEl);
+    }
+    midSkipEl.textContent = ui('midSkip', 'スキップ');
+    midSkipEl.hidden = !on;
   }
   function nextStep() {
     var pb = app.playback;
@@ -473,6 +489,7 @@
     if (!pb) return;
     clearTimeout(pb.timer);
     midStop();
+    midSkipBtn(false);
     app.playback = null;
     app.busy = false;
     app.state = pb.final;

@@ -1524,6 +1524,10 @@ html.replaying .so-line.e-l { border-left-width: 5px; }
 #mid-tune { position: fixed; top: 64px; right: 16px; z-index: 950; width: min(380px, calc(100vw - 32px)); max-height: calc(100vh - 80px); overflow: auto;
   background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, .4); padding: 12px 14px; cursor: default; }
 #mid-tune[hidden] { display: none; }
+/* 発動の途中を飛ばす「スキップ」（展示のタッチ用。オーナー 11/19）。会話の「とばす」と同じ形 */
+#mid-skip { position: fixed; top: 64px; right: 16px; z-index: 940; padding: 10px 18px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .7);
+  background: rgba(0, 0, 0, .55); color: #fff; font-size: 1rem; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, .2); }
+#mid-skip[hidden] { display: none; }
 #mid-tune .tt-head { display: flex; flex-direction: column; margin-bottom: 8px; }
 #mid-tune .tt-head small { color: var(--muted); }
 #mid-tune .tt-row { display: grid; grid-template-columns: 7.5em minmax(0, 1fr) 4.2em; align-items: center; gap: 6px; margin: 6px 0; font-size: 13px; }
