@@ -3293,6 +3293,47 @@ test('桜吹雪: 風が火山に当たる → 火山がまるごと吹き上が�
   var d = r.events.filter(function (x) { return x.type === 'damage' && x.id === en.id; })[0];
   eq([d.at, d.when], [[3, 2], 3], '扇の2段目にいた敵は、2段目が舞う瞬間に当たる');
 });
+// 最後の瞬間の自然が、結果の盤面と同じ（記すだけで、結果は変えない）
+function sameAsBoard(r, st) {
+  var last = {};
+  r.events.forEach(function (e) { (e.trace || []).forEach(function (m) { m.cells.forEach(function (c) { last[c.x + ',' + c.y] = c.to; }); }); });
+  Object.keys(last).forEach(function (k) { var p = k.split(','); eq(last[k], tile(st || r.state, +p[0], +p[1]), k + ' の最後の瞬間の自然が、結果の盤面と同じ'); });
+}
+test('ターン終了の燃え移り（段3）: 隣の炎から火が移る。同時に決まるので全部同じ拍', function () {
+  var s = board(['.....', '.XF..', '.F...', '.....', '.....']);
+  R.addAlly(s, 'water', 4, 4);
+  var r = R.endTurn(s);
+  var e = r.events.filter(function (x) { return x.type === 'fireSpread'; })[0];
+  eq(e.trace.map(function (m) { return m.at.join(',') + ' ' + m.dir + ' ' + m.cells[0].from + '>' + m.cells[0].to + ' #' + m.beat; }),
+    ['2,1 right forest>fire #1', '1,2 down forest>fire #1'], '火の元から、移る向き');
+  eq(e.trace[0].body !== e.trace[1].body, true, '火は1つずつ別の姿で移る');
+});
+test('感電（段4）: 雷がジグザグに走って水に落ち（stop）、つながった水に一瞬で走る（kindle。自然は変わらない）', function () {
+  var s = board(['......', '.RRRR.', '...P..', '......', '......', '......']);
+  var onP = tough(s, R.addEnemy(s, 'fire', 3, 2));
+  var r = fire(s, R.addAlly(s, 'thunder', 2, 5), 'up');
+  var t = traceOf(r);
+  eq(t.slice(0, 4), ['thunder pass 2,4', 'thunder pass 3,3', 'thunder pass 2,2', 'thunder stop 3,1']);
+  eq([t.length, t[4].split(' ').slice(0, 2).join(' '), t[4].split(' ').length - 2], [5, 'thunder kindle', 5], 'つながった水5マスにいっしょに');
+  var d = r.events.filter(function (x) { return x.type === 'damage' && x.id === onP.id; })[0];
+  eq(d.when, 4, '水の上の敵は、雷が水に走った瞬間に当たる');
+  sameAsBoard(r);
+});
+test('凍結（段4）: 冷気が進んで水に触れて止まり、触れた所から波で凍っていく（wave は歩数）', function () {
+  var s = board(['.....', '.....', '.RRR.', '.....', '.....']);
+  var r = fire(s, R.addAlly(s, 'ice', 2, 4), 'up');
+  var t = traceOf(r), m = r.events.filter(function (e) { return e.type === 'cast'; })[0].trace.slice(-1)[0];
+  eq(t.slice(0, 2), ['ice pass 2,3', 'ice stop 2,2'], '冷気が進み、水に触れて止まる（まだ凍っていない）');
+  eq([m.what, m.cells.map(function (c) { return c.x + ',' + c.y + ' ' + c.from + '>' + c.to; }), m.wave], ['kindle', ['2,2 river>ice', '3,2 river>ice', '1,2 river>ice'], [0, 1, 1]]);
+  sameAsBoard(r);
+});
+test('火の渦（段4）: 火が風に入ると、2×2がいっしょに渦になって燃え上がる（kindle）', function () {
+  var s = board(['.....', '.....', '..B..', '.....', '.....']);
+  var r = fire(s, R.addAlly(s, 'fire', 2, 3), 'up');
+  var m = r.events.filter(function (e) { return e.type === 'cast'; })[0].trace.filter(function (x) { return x.what === 'kindle'; })[0];
+  eq([m.by, m.cells.length, m.cells.every(function (c) { return c.to === 'firewhirl'; })], ['fire', 4, true]);
+  sameAsBoard(r);
+});
 test('桜吹雪（盤の奥までの扇 toEdge）も同じ瞬間を記し、最後の瞬間の自然が結果の盤面と同じ', function () {
   var keep = B.eruption.toEdge;
   B.eruption.toEdge = true;

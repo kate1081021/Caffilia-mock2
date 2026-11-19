@@ -1017,6 +1017,9 @@
       neighbors(s, c[0], c[1]).forEach(function (n) { stack.push([n.x, n.y]); });
     }
     var amount = B.shock.base + net.length * B.shock.perWater;
+    // 途中の見せ方: つながった水に、落ちた所から一瞬で走る（自然は変わらない。落ちた所からの近さで少しずつずらす）
+    var zap = moment(s, ctx, 'thunder', null, 'kindle', net, null, [sx, sy]);
+    zap.wave = net.map(function (c) { return Math.abs(c[0] - sx) + Math.abs(c[1] - sy); });
     var touched = {};
     net.forEach(function (c) {
       [[c[0], c[1]]].concat(neighbors(s, c[0], c[1]).map(function (n) { return [n.x, n.y]; })).forEach(function (p) {
@@ -1381,27 +1384,33 @@
   //   森 → 燃える。水（川・水たまり）→ つながった水全体に走って感電。ユニット → 直撃。山・火山 → 落ちるだけ
   function strike(s, u, facing, ctx, ev) {
     var cells = castCells(s, u, facing);
+    var visited = [], walk = function (stopped) { walkMoments(s, ctx, u.magic, facing, visited, stopped); };   // 途中の見せ方: 雷がジグザグに走る（通ったマスごと）
     for (var i = 0; i < cells.length; i++) {
       var x = cells[i][0], y = cells[i][1];
       ctx.cells.push([x, y]);
       var o = unitAt(s, x, y);
       var t = getTile(s, x, y);
+      visited.push([x, y, t]);
       var tall = o || t === 'forest' || t === 'mountain' || t === 'hill' || t === 'volcano' || t === 'sakura' || t === 'hillsakura' || t === 'deadforest' || t === 'haunted';
       var water = t === 'river' || t === 'puddle';
       if (!tall && !water) continue;
-      if (o) addHit(ctx, o, u.power, 'direct');
+      if (o) addHit(ctx, o, u.power, 'direct', [x, y]);
       if (water) {
         ctx.phrases.push('【新案】雷が' + tileName(t) + 'に落ちた');
+        walk(true);   // 途中の見せ方: 雷が走って水に落ちる → つながった水に一瞬で走る（doShock の kindle）
         doShock(s, x, y, ctx, ev, {});
       } else if (t === 'forest') {
         setTile(s, x, y, 'fire');
         ctx.phrases.push('【新案】雷が森に落ちて燃えた');
+        walk(true);
       } else {
         ctx.phrases.push('【新案】雷が' + (o ? unitLabel(s, o) : tileName(t)) + 'に落ちた');
+        walk(true);
       }
       ctx.strikeAt = [x, y];
       return;
     }
+    walk(false);
     ctx.phrases.push('【新案】雷は地面に落ちた');
   }
 
@@ -1409,28 +1418,33 @@
   //   水（川・水たまり）→ つながった水がまとめて凍る（凍結）。炎 → 消える。ユニット → 直撃して足が凍りつく。森・山・火山 → 止まる
   function chill(s, u, facing, ctx, ev) {
     var cells = castCells(s, u, facing);
+    var visited = [], walk = function (stopped) { walkMoments(s, ctx, u.magic, facing, visited, stopped); };   // 途中の見せ方: 冷気が正面へ進む（通ったマスごと）
     for (var i = 0; i < cells.length; i++) {
       var x = cells[i][0], y = cells[i][1];
       ctx.cells.push([x, y]);
       var o = unitAt(s, x, y);
       var t = getTile(s, x, y);
+      visited.push([x, y, t]);
       if (t === 'river' || t === 'puddle') {
-        if (o) { addHit(ctx, o, u.power, 'direct'); cureBurn(s, o, ctx); }
+        if (o) { addHit(ctx, o, u.power, 'direct', [x, y]); cureBurn(s, o, ctx); }
         ctx.phrases.push('【新案】冷気が' + tileName(t) + 'に触れた');
+        walk(true);   // 冷気が水に触れて止まる → 触れた所から、つながった水が波で凍っていく（doFreeze の kindle）
         doFreeze(s, x, y, ctx, ev);
         return;
       }
       if (o) {
-        addHit(ctx, o, u.power, 'direct');
+        addHit(ctx, o, u.power, 'direct', [x, y]);
         cureBurn(s, o, ctx);
         if (!o.stuck) { o.stuck = true; ev.push({ type: 'mud', id: o.id, cells: [[x, y]], text: '【新案】' + unitLabel(s, o) + 'の足が凍りついた（次の移動は1回休み）' }); }
         ctx.phrases.push('【新案】冷気が' + unitLabel(s, o) + 'に当たった');
+        walk(true);
         return;
       }
-      if (t === 'fire' || t === 'smallfire') { setTile(s, x, y, 'empty'); ctx.phrases.push('【新案】冷気で' + tileName(t) + 'が消えた'); return; }
-      if (t === 'lava') { setTile(s, x, y, 'mountain'); ctx.phrases.push('【新案】冷気で溶岩が固まって山になった'); return; }
-      if (t === 'forest' || t === 'mountain' || t === 'volcano') { ctx.phrases.push('冷気が' + tileName(t) + 'に当たって止まった'); return; }
+      if (t === 'fire' || t === 'smallfire') { setTile(s, x, y, 'empty'); ctx.phrases.push('【新案】冷気で' + tileName(t) + 'が消えた'); walk(true); return; }
+      if (t === 'lava') { setTile(s, x, y, 'mountain'); ctx.phrases.push('【新案】冷気で溶岩が固まって山になった'); walk(true); return; }
+      if (t === 'forest' || t === 'mountain' || t === 'volcano') { ctx.phrases.push('冷気が' + tileName(t) + 'に当たって止まった'); walk(true); return; }
     }
+    walk(false);
     ctx.phrases.push('冷気は何にも当たらなかった');
   }
 
@@ -1543,14 +1557,17 @@
     });
     if (!best) { ctx.phrases.push('火の渦になる場所がなく、風に火が乗っただけ'); setTile(s, x, y, 'fire'); return null; }
     var cells = best.sq, cx = 0, cy = 0, strong = [];
-    cells.forEach(function (c) {
-      cx += c[0]; cy += c[1];
-      var wasForest = burnsStrong(getTile(s, c[0], c[1]));
-      if (wasForest) strong.push(c);
-      var o = unitAt(s, c[0], c[1]);
-      if (o) addHit(ctx, o, wasForest ? B.fire.strongDamage : B.fire.weakDamage, wasForest ? 'finisher' : 'weakfire', c);
-      setTile(s, c[0], c[1], 'firewhirl');
-    });
+    // 途中の見せ方: 火が風に乗って、2×2がいっしょに渦になって燃え上がる（火が入ったマスから）
+    moment(s, ctx, 'fire', facing, 'kindle', cells, function () {
+      cells.forEach(function (c) {
+        cx += c[0]; cy += c[1];
+        var wasForest = burnsStrong(getTile(s, c[0], c[1]));
+        if (wasForest) strong.push(c);
+        var o = unitAt(s, c[0], c[1]);
+        if (o) addHit(ctx, o, wasForest ? B.fire.strongDamage : B.fire.weakDamage, wasForest ? 'finisher' : 'weakfire', c);
+        setTile(s, c[0], c[1], 'firewhirl');
+      });
+    }, [x, y]);
     var amount = strong.length ? B.fire.strongDamage : B.fire.weakDamage;
     var fin = { name: '火の渦', cells: cells, strong: strong, damage: amount, origin: [x, y] };
     ctx.finishers.push(fin);
@@ -1632,19 +1649,23 @@
     var hits = [];
     area.body.concat(area.ring).forEach(function (c) { var o = unitAt(s, c[0], c[1]); if (o) { hits.push(o); addHit(ctx, o, B.sentakuki.damage, 'finisher'); } });
     var shift = Math.max(1, Math.round(area.ring.length / 4));
-    if (slots.length >= 2) {
-      var contents = slots.map(function (c) { return { tile: getTile(s, c[0], c[1]), unit: unitAt(s, c[0], c[1]) }; });
-      var moves = [];
-      contents.forEach(function (c, k) {
-        var to = slots[(k + shift) % slots.length];
-        setTile(s, to[0], to[1], c.tile);
-        if (c.unit) moves.push({ id: c.unit.id, from: [c.unit.x, c.unit.y], to: to });
-      });
-      moves.forEach(function (m) { var w = findUnit(s, m.id); w.x = m.to[0]; w.y = m.to[1]; });
-      moves.forEach(function (m) { ev.push({ type: 'push', id: m.id, ok: true, from: m.from, to: m.to, text: unitLabel(s, findUnit(s, m.id)) + 'はセンタクキで回された' }); });
-    }
-    // 回し終えると竜巻は消え、何も残らない（輪は回ったまま）
-    area.body.forEach(function (c) { setTile(s, c[0], c[1], 'empty'); });
+    // 途中の見せ方: 輪が時計回りにぐるっと回り（輪の順に少しずつずらして光る）、真ん中の竜巻が消える
+    var spin = moment(s, ctx, 'senpu', dir || null, 'kindle', area.body.concat(area.ring), function () {
+      if (slots.length >= 2) {
+        var contents = slots.map(function (c) { return { tile: getTile(s, c[0], c[1]), unit: unitAt(s, c[0], c[1]) }; });
+        var moves = [];
+        contents.forEach(function (c, k) {
+          var to = slots[(k + shift) % slots.length];
+          setTile(s, to[0], to[1], c.tile);
+          if (c.unit) moves.push({ id: c.unit.id, from: [c.unit.x, c.unit.y], to: to });
+        });
+        moves.forEach(function (m) { var w = findUnit(s, m.id); w.x = m.to[0]; w.y = m.to[1]; });
+        moves.forEach(function (m) { ev.push({ type: 'push', id: m.id, ok: true, from: m.from, to: m.to, text: unitLabel(s, findUnit(s, m.id)) + 'はセンタクキで回された' }); });
+      }
+      // 回し終えると竜巻は消え、何も残らない（輪は回ったまま）
+      area.body.forEach(function (c) { setTile(s, c[0], c[1], 'empty'); });
+    }, [x, y]);
+    spin.wave = area.body.map(function () { return 0; }).concat(area.ring.map(function (c, i) { return i; }));
     var cells = area.body.concat(area.ring);
     var fin = { name: 'センタクキ', cells: cells, damage: B.sentakuki.damage };
     ctx.finishers.push(fin);
@@ -1671,11 +1692,15 @@
         queue.push([n.x, n.y]);
       });
     }
-    net.forEach(function (c) {
-      setTile(s, c[0], c[1], 'ice');
-      var o = unitAt(s, c[0], c[1]);
-      if (o && !o.stuck) { o.stuck = true; ev.push({ type: 'mud', id: o.id, cells: [[c[0], c[1]]], text: '【新案】' + unitLabel(s, o) + 'の足が氷に閉じこめられた（次の移動は1回休み）' }); }
-    });
+    // 途中の見せ方: 触れた所から、つながった水へ波で凍っていく（wave は触れた所からの歩数）
+    var frz = moment(s, ctx, 'ice', null, 'kindle', net, function () {
+      net.forEach(function (c) {
+        setTile(s, c[0], c[1], 'ice');
+        var o = unitAt(s, c[0], c[1]);
+        if (o && !o.stuck) { o.stuck = true; ev.push({ type: 'mud', id: o.id, cells: [[c[0], c[1]]], text: '【新案】' + unitLabel(s, o) + 'の足が氷に閉じこめられた（次の移動は1回休み）' }); }
+      });
+    }, [sx, sy]);
+    frz.wave = net.map(function (c) { return dist[key(c[0], c[1])]; });
     var fin = { name: '凍結', cells: net, damage: 0, water: net.length };
     ctx.finishers.push(fin);
     ev.push({ type: 'finisher', name: '凍結', isNew: true, origin: [sx, sy], cells: net, wave: net.map(function (c) { return dist[key(c[0], c[1])]; }), damage: 0,
@@ -1748,11 +1773,14 @@
   //   引き寄せたあとでオバケヤシキの中と隣にいる全員に一定のダメージ。中にいた者はとらわれる
   function doHaunt(s, x, y, ctx, ev) {
     var house = [[x, y]];
-    house.forEach(function (c) {
-      setTile(s, c[0], c[1], 'haunted');
-      var o = unitAt(s, c[0], c[1]);
-      if (o && !o.stuck) { o.stuck = true; ev.push({ type: 'mud', id: o.id, cells: [c], text: '【新案】' + unitLabel(s, o) + 'はオバケヤシキに閉じこめられた（次の移動は1回休み）' }); }
-    });
+    // 途中の見せ方: 死の森に火が灯って、オバケヤシキが建つ（引き寄せは、そのあとの出来事で動く）
+    moment(s, ctx, 'fire', null, 'kindle', house, function () {
+      house.forEach(function (c) {
+        setTile(s, c[0], c[1], 'haunted');
+        var o = unitAt(s, c[0], c[1]);
+        if (o && !o.stuck) { o.stuck = true; ev.push({ type: 'mud', id: o.id, cells: [c], text: '【新案】' + unitLabel(s, o) + 'はオバケヤシキに閉じこめられた（次の移動は1回休み）' }); }
+      });
+    }, [x, y]);
     darkPull(s, house, B.haunt.pullRange, ev, 'はオバケヤシキに引き寄せられた');
     var inHouse = {};
     house.forEach(function (c) { inHouse[key(c[0], c[1])] = true; });
@@ -3089,9 +3117,14 @@
       if (isVillage(o)) caughtV.push(o);
       what[isVillage(o) ? '村' : getTile(s, c[0], c[1]) === 'thicket' ? '草むら' : '森'] = true;
     });
+    // 途中の見せ方（段3）: 隣の炎から火が移る。同時に決まるので、全部いっしょ（同じ拍）。火の元は上・右・下・左の順で最初の炎
+    var catchTrace = caught.map(function (c, i) {
+      var d = DIR_ORDER.filter(function (k) { var nt = getTile(s, c[0] - DIRS[k].dx, c[1] - DIRS[k].dy); return nt === 'fire' || nt === 'firewhirl'; })[0];
+      return { by: 'fire', body: 'catch-' + i, dir: d, what: 'spread', at: [c[0], c[1]], cells: [{ x: c[0], y: c[1], from: getTile(s, c[0], c[1]), to: 'fire' }], beat: 1 };
+    });
     caught.forEach(function (c) { setTile(s, c[0], c[1], 'fire'); });
     var caughtWhat = ['森', '草むら', '村'].filter(function (w) { return what[w]; }).join('・');
-    if (caught.length) ev.push({ type: 'fireSpread', cells: caught, text: '炎が隣の' + caughtWhat + 'へ燃え移った（' + caught.length + 'マス）' });
+    if (caught.length) ev.push({ type: 'fireSpread', cells: caught, trace: catchTrace, text: '炎が隣の' + caughtWhat + 'へ燃え移った（' + caught.length + 'マス）' });
     // 燃え移った村は壊れる（removeDead は下の 2 のダメージのあと。村が壊れた数は防衛の負けに数える）
     caughtV.forEach(function (o) {
       var amount = o.hp;

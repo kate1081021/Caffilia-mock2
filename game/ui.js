@@ -600,9 +600,10 @@
     var bk = bodyKey(m), b = mid.bodies[bk], ms;
     var changed = m.cells.filter(function (c) { return c.to !== c.from; });
     var stamp = function (cls, t) { if (!b) return; b.el.style.setProperty('--ms', t + 'ms'); b.el.classList.remove('swell', 'fan', 'stop'); void b.el.offsetWidth; b.el.classList.add(cls); };
-    if (m.what === 'kindle') {
+    if (m.what === 'kindle') {   // つながった全体が一度に（wave で少しずつずらして）。雷は自然が変わらなくても走ったマスが光る
       ms = midMs('kindleMs');
-      m.cells.forEach(function (c, i) { if (c.to !== c.from) midBurst(c, ms, ((m.wave && m.wave[i]) || 0) * 50); });
+      var zap = m.by === 'thunder', sp = KINDLE_SPARK[m.by] || null;
+      m.cells.forEach(function (c, i) { if (c.to !== c.from || zap) midBurst(c, ms, ((m.wave && m.wave[i]) || 0) * 50, sp, m.by); });
       midDrop(mid, bk, Math.round(ms * 0.6));
       return ms;
     }
@@ -618,17 +619,19 @@
     else if (m.what === 'cast' || m.what === 'scatter') { mid.loose.forEach(function (lb) { midFadeEl(lb.el, ms); }); mid.loose = []; }
     return ms;
   }
-  // 変わる瞬間の光（変わった先の自然の色）。炎・火山になったマスは火の粉。spark: 立ちのぼるものを決める（吹き上がる火山の花びら など）
-  function midBurst(c, ms, delay, spark) {
+  // 一度に変わる（kindle）ときに立ちのぼるもの。なければ変わった先で決める（炎・火山）
+  var KINDLE_SPARK = { thunder: '⚡', ice: '❄', senpu: '🌀' };
+  // 変わる瞬間の光（変わった先の自然の色）。炎・火山になったマスは火の粉。spark: 立ちのぼるものを決める（吹き上がる火山の花びら など）。by: 何が触れたか（雷は黄色く光る）
+  function midBurst(c, ms, delay, spark, by) {
     var p = cellCenter(c.x, c.y);
     if (!p) return;
     var d = document.createElement('div');
-    d.className = 'mid-burst to-' + c.to + ' from-' + c.from;
+    d.className = 'mid-burst to-' + c.to + ' from-' + c.from + (by ? ' by-' + by : '');
     d.style.left = p.x + 'px'; d.style.top = p.y + 'px';
     d.style.setProperty('--cw', cellW() + 'px');
     d.style.setProperty('--ms', ms + 'ms');
     d.style.animationDelay = delay + 'ms';
-    if (!spark && (c.to === 'fire' || c.to === 'volcano')) spark = c.to === 'fire' ? '🔥' : '✦';
+    if (!spark && (c.to === 'fire' || c.to === 'volcano' || c.to === 'firewhirl')) spark = c.to === 'volcano' ? '✦' : '🔥';
     if (spark) for (var k = 0; k < 3; k++) {
       var sp = document.createElement('span');
       sp.className = 'mid-spark';
@@ -643,9 +646,10 @@
   }
   // 1つの途中の状態（step）の中の cast を、発動前の盤面（prev）から順に見せる。終わったら done（見せるものがなければすぐ）
   function midPlay(prev, st, done) {
-    var cfg = midCfg(), casts = [], ci = -1, dmg = {};
+    var cfg = midCfg(), casts = [], ci = -1, dmg = {}, fi = 0;
     st.events.forEach(function (e) {
       if (e.type === 'cast') { ci++; if (e.trace && e.trace.length) casts.push({ e: e, ci: ci }); }
+      else if (e.type === 'fireSpread' && cfg.turnEnd && e.trace && e.trace.length) casts.push({ e: e, ci: 'f' + (fi++) });   // ターン終了の燃え移り（段3。fx.mid.turnEnd）
       else if (e.type === 'damage' && e.when !== undefined && e.at) (dmg[ci + ':' + e.when] = dmg[ci + ':' + e.when] || []).push(e);   // その魔法の、その瞬間に出すダメージ
     });
     if (!cfg.enabled || !casts.length || !cellEls.length || app.editMode) { done(); return; }
@@ -709,6 +713,7 @@
     var c = midCfg();
     midTuneEl.innerHTML = '<div class="tt-head"><b>途中の見せ方</b><small>動かすとすぐ効く（このブラウザに覚える）</small></div>' +
       '<label class="tt-row"><span>途中を見せる<small>切ると今までどおり（結果の形を一度に）</small></span><input type="checkbox" data-mt="enabled"' + (c.enabled ? ' checked' : '') + '></label>' +
+      '<label class="tt-row"><span>燃え移りも<small>ターン終了の燃え移りも、火が移るところを見せる</small></span><input type="checkbox" data-mt="turnEnd"' + (c.turnEnd ? ' checked' : '') + '></label>' +
       MID_ROWS.map(function (r) {
         return '<label class="tt-row"><span>' + esc(r.name) + '<small>' + esc(r.note) + '</small></span>' +
           '<input type="range" min="0" max="' + r.max + '" step="10" data-mt="' + r.k + '" value="' + c[r.k] + '">' +
@@ -719,10 +724,10 @@
   }
   function midTuneSet(k, v) {
     var c = midCfg();
-    if (k === 'enabled') c.enabled = !!v;
+    if (k === 'enabled' || k === 'turnEnd') c[k] = !!v;   // 入/切
     else { v = Math.round(Number(v)); if (!(v >= 0)) return; c[k] = v; }
     midTuneSave();
-    if (midTuneEl) Array.prototype.forEach.call(midTuneEl.querySelectorAll('[data-mt="' + k + '"]'), function (n) { if (n.type === 'checkbox') n.checked = !!c.enabled; else if (Number(n.value) !== c[k]) n.value = c[k]; });
+    if (midTuneEl) Array.prototype.forEach.call(midTuneEl.querySelectorAll('[data-mt="' + k + '"]'), function (n) { if (n.type === 'checkbox') n.checked = !!c[k]; else if (Number(n.value) !== c[k]) n.value = c[k]; });
   }
   // 最後の発動を、同じ盤面でもう一度見る（発動の直後だけ。そのあと何かすると見られない）
   function midAgain() {
