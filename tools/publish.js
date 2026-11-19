@@ -44,6 +44,11 @@ function pageFiles(html) {
   if (fs.existsSync(imgDir)) fs.readdirSync(imgDir).forEach(function (n) {
     if (/\.(png|jpe?g|webp|gif)$/i.test(n) && files.indexOf('game/img/' + n) === -1) files.push('game/img/' + n);
   });
+  // フォント（fonts/。オーナー 11/19）: 設定で選んだときに名前で読みに行くので、フォルダの .js を全部出す（tools/make_font.js で作ったもの）
+  var fontDir = path.join(ROOT, 'game', 'fonts');
+  if (fs.existsSync(fontDir)) fs.readdirSync(fontDir).forEach(function (n) {
+    if (/^[a-z0-9]{1,24}\.js$/.test(n) && files.indexOf('game/fonts/' + n) === -1) files.push('game/fonts/' + n);
+  });
   return files;
 }
 

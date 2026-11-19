@@ -3326,6 +3326,11 @@
       }).join('');
     el.home.innerHTML = '<h2>設定 <small>画面の色と名前。展示モードも、保存した設定で出る</small></h2>' +
       '<p class="lu-warn">⚠ 「この設定で保存する」を押すと、展示モードの色と名前がどのパソコンでも変わります</p>' +
+      '<section class="home-sec"><h3>文字の形 <small>画面のすべての字のフォント。選ぶとすぐ画面に出る（保存するまでは、このページだけ）</small></h3>' +
+        '<div class="set-row set-names"><span class="set-name"><b>フォント</b><small>' + esc((CS.fontOf(d.font) || CS.FONTS[0]).note) + '</small></span>' +
+        '<label>フォント<select data-font="1" aria-label="フォント">' + CS.FONTS.map(function (f) {
+          return '<option value="' + esc(f.key) + '"' + ((d.font || '') === f.key ? ' selected' : '') + (f.family ? ' style="font-family:&quot;' + esc(f.family) + '&quot;"' : '') + '>' + esc(f.name) + '</option>';
+        }).join('') + '</select></label></div></section>' +
       '<section class="home-sec"><h3>色 <small>RGB（0〜255）か、色の四角を押して選ぶ。変えるとすぐ画面に出る（保存するまでは、このページだけ）</small></h3>' + colorRows + '</section>' +
       '<section class="home-sec"><h3>自然の名前 <small>表示名（押したマスの情報・ログ など）と、マップに出る字（' + CS.MAX_LABEL + '文字まで）。空なら元の名前</small></h3>' + tileRows + '</section>' +
       '<section class="home-sec"><h3>魔法の名前 <small>駒の字・ログ など。空なら元の名前</small></h3>' + magicRows + '</section>' +
@@ -3383,7 +3388,12 @@
       if (field) { box[key] = box[key] || {}; if (v) box[key][field] = v; else delete box[key][field]; if (!Object.keys(box[key]).length) delete box[key]; }
       else if (v) box[key] = v; else delete box[key];
     };
-    if (t.hasAttribute('data-color')) setColor(t.getAttribute('data-color'), t.value.toLowerCase());
+    if (t.hasAttribute('data-font')) {
+      if (CS.fontOf(t.value)) d.font = t.value; else delete d.font;
+      var fnote = row.querySelector('.set-name small');
+      if (fnote) fnote.textContent = (CS.fontOf(d.font) || CS.FONTS[0]).note;
+    }
+    else if (t.hasAttribute('data-color')) setColor(t.getAttribute('data-color'), t.value.toLowerCase());
     else if (t.hasAttribute('data-rgb')) {
       var key = t.getAttribute('data-rgb');
       setColor(key, CS.hexOf([0, 1, 2].map(function (i) { return row.querySelector('[data-rgb][data-i="' + i + '"]').value; })));

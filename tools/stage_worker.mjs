@@ -89,8 +89,10 @@ function okSettings(b) {
   const isObj = function (o) { return !!o && typeof o === 'object' && !Array.isArray(o); };
   const okStr = function (v, max) { return typeof v === 'string' && v.length <= max; };
   if (!isObj(b)) return false;
-  const parts = ['colors', 'tiles', 'magics', 'synergies', 'pieces', 'talk'];
+  const parts = ['colors', 'tiles', 'magics', 'synergies', 'pieces', 'talk', 'font'];
   if (Object.keys(b).some(function (k) { return parts.indexOf(k) < 0; })) return false;
+  // 文字の形（オーナー 11/19。game/settings.js の FONTS の key。game/fonts/<key>.js を読むので、英小文字と数字だけ）
+  if (b.font !== undefined && !(typeof b.font === 'string' && /^[a-z0-9]{1,24}$/.test(b.font))) return false;
   const c = b.colors || {}, t = b.tiles || {}, m = b.magics || {}, s = b.synergies || {};
   if (![c, t, m, s].every(isObj)) return false;
   if (Object.keys(c).length + Object.keys(t).length + Object.keys(m).length + Object.keys(s).length > 300) return false;
@@ -334,6 +336,7 @@ export async function handleApi(req, kv) {
       const b = await body(req);
       if (!okSettings(b)) return fail('設定の形が正しくない');
       const settings = { colors: b.colors || {}, tiles: b.tiles || {}, magics: b.magics || {}, synergies: b.synergies || {}, pieces: b.pieces || {}, talk: b.talk || {}, at: Date.now() };
+      if (b.font) settings.font = b.font;
       await kv.put('settings', JSON.stringify(settings));
       return json({ ok: true, at: settings.at });
     }

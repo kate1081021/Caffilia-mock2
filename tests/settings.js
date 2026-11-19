@@ -23,6 +23,17 @@ test('変えられる色は12（メインのところ）。元の色は style.cs
     eq(m[1].toLowerCase(), c.def, c.key);
   });
 });
+test('文字の形（フォント。オーナー 11/19）: 並べたものだけ覚える。元のままは空。どのフォントもファイルがある', function () {
+  var fs = require('fs'), path = require('path');
+  eq(S.clean({ font: 'rocknroll' }).font, 'rocknroll');
+  eq([S.clean({ font: 'nope' }).font, S.clean({ font: '' }).font, S.clean({ font: 3 }).font], [undefined, undefined, undefined], '知らない・元のまま・形が違うものは捨てる');
+  ok(!S.isEmpty({ font: 'rocknroll' }), 'フォントだけ変えても空ではない');
+  eq(S.FONTS[0].key, '', '先頭は元のまま');
+  S.FONTS.slice(1).forEach(function (f) {
+    ok(/^[a-z0-9]{1,24}$/.test(f.key) && f.family, f.key + ' の形');
+    ok(fs.existsSync(path.join(__dirname, '..', 'game', 'fonts', f.key + '.js')), 'game/fonts/' + f.key + '.js がある（tools/make_font.js で作る）');
+  });
+});
 test('RGB ⇄ 色: 0〜255 に収める', function () {
   eq(S.rgbOf('#c2410c'), [194, 65, 12]);
   eq(S.hexOf([194, 65, 12]), '#c2410c');

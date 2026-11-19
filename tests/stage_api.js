@@ -103,6 +103,13 @@ import(url.pathToFileURL(path.join(__dirname, '..', 'tools', 'stage_worker.mjs')
     ok((await call('PUT', 'settings', {})).data.ok, '空（元の色と名前）も保存できる');
     eq((await call('GET', 'all')).data.settings.colors, {});
   });
+  await test('設定のフォント（オーナー 11/19）: 英小文字と数字の名前だけ受け取り、/api/all に出る。なければ持たない', async function () {
+    ok((await call('PUT', 'settings', { font: 'rocknroll' })).data.ok);
+    eq((await call('GET', 'all')).data.settings.font, 'rocknroll');
+    ok((await call('PUT', 'settings', {})).data.ok);
+    eq((await call('GET', 'all')).data.settings.font, undefined, '元のまま');
+    for (var v of ['../x', 'Rock', '', 3]) eq((await call('PUT', 'settings', { font: v })).status, 400, JSON.stringify(v));
+  });
   await test('設定の形が正しくないものは受け取らない', async function () {
     var bad = [
       { colors: { '--bg': 'red' } },

@@ -31,7 +31,7 @@ html, body { margin: 0; }
 body {
   background: var(--bg);
   color: var(--ink);
-  font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", Meiryo, system-ui, sans-serif;
+  font-family: var(--font-main, "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", Meiryo, system-ui, sans-serif);   /* --font-main: 設定のフォント（game/settings.js の FONTS） */
   font-size: 14px;
   line-height: 1.5;
 }
