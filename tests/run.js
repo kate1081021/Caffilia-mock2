@@ -3334,6 +3334,23 @@ test('火の渦（段4）: 火が風に入ると、2×2がいっしょに渦に�
   eq([m.by, m.cells.length, m.cells.every(function (c) { return c.to === 'firewhirl'; })], ['fire', 4, true]);
   sameAsBoard(r);
 });
+test('連鎖を短く（game/midtime.js。オーナー 11/19）: 近づく所と最初に変わるマスは今の速さ。2マス目から次へ移る間だけ縮み、変わる長さはそのまま。上限に収まる', function () {
+  var T = require('../game/midtime.js');
+  var cfg = { moveMs: 240, touchMs: 200, changeMs: 480, swellMs: 460, kindleMs: 760, burstMs: 760, afterMs: 260, chainLead: 1, chainRate: 60, chainCapMs: 1500 };
+  var s = board(['.........', '.........', '.........', '.........', '.........', '.MM......', '.........', '.........', '.........']);
+  var g = T.groupsOf(fire(s, R.addAlly(s, 'water', 2, 6), 'up').events.filter(function (e) { return e.type === 'cast'; })[0].trace, 0);
+  var p = T.plan(g, cfg), old = T.total(g, Object.assign({}, cfg, { chainRate: 100, chainCapMs: 0 }));
+  eq([g.length, old], [7, 240 + 200 + 6 * (240 + 480) + 260], '山に当たって止まり、川が6マス流れる。縮めなければ今までと同じ長さ');
+  eq([p[0].f, p[1].f], [1, 1], '山に当たる所と、最初に川になるマスは今の速さ');
+  ok(p.slice(2).every(function (q, i) { return q.f < p[i + 1].f; }), '2マス目からだんだん速く');
+  ok(p.every(function (q) { return q.touch === 480 || q.touch === 200; }), '変わる長さは縮めない');
+  ok(p.slice(1, -1).every(function (q) { return q.gap < q.touch || q.f === 1; }) && p[6].gap === 480, '前のマスが変わり終わる前に次が始まる。最後は変わり終わるまで');
+  var span = p.slice(1, -1).reduce(function (t, q) { return t + q.move + q.gap; }, 0) + p[6].move - p[1].move;
+  ok(span <= 1500 + 1, '最初に変わり始めてから最後が変わり始めるまで、上限の中: ' + span);
+  var c2 = Object.assign({}, cfg, { chainCapMs: 600 }), p2 = T.plan(g, c2);
+  var span2 = p2.slice(1, -1).reduce(function (t, q) { return t + q.move + q.gap; }, 0) + p2[6].move - p2[1].move;
+  eq([p2[1].f, Math.abs(span2 - 600) <= 3], [1, true], '上限を下げても、最初のマスは縮めない（' + span2 + '）');
+});
 test('桜吹雪（盤の奥までの扇 toEdge）も同じ瞬間を記し、最後の瞬間の自然が結果の盤面と同じ', function () {
   var keep = B.eruption.toEdge;
   B.eruption.toEdge = true;

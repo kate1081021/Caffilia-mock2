@@ -594,9 +594,9 @@
   }
   function midFadeEl(d, ms) { setTimeout(function () { d.classList.add('off'); }, Math.max(0, ms - 180)); }
   function midDrop(mid, bk, ms) { var b = mid.bodies[bk]; if (!b) return; delete mid.bodies[bk]; midFadeEl(b.el, ms); }
-  // 魔法の姿を触れるマスへ進める（かかる時間を返す）
-  function midMove(mid, m) {
-    var ms = midMs('moveMs'), at = m.at || [m.cells[0].x, m.cells[0].y];
+  // 魔法の姿を触れるマスへ進める（かかる時間を返す）。f: 連鎖が速くなった所で、進む時間にかける倍率（game/midtime.js）
+  function midMove(mid, m, f) {
+    var ms = Math.round(midMs('moveMs') * (f === undefined ? 1 : f)), at = m.at || [m.cells[0].x, m.cells[0].y];
     if (m.what === 'burst') return 40;   // 吹き上がりは、その場で（姿は進まない）
     // cast: 形のマスすべてに、術者の側から同時に現れる（1マスの形なら、その姿がそのまま先へ進める）
     // scatter: 扇の1段のマスすべてに、ひとつ手前から花びら（火の粉）が舞いこむ。舞い終えたら消える
@@ -679,6 +679,8 @@
         else groups.push({ ci: c.ci, beat: m.beat || 0, items: [q] });
       });
     });
+    // それぞれの長さ（連鎖は2つ目から重ねて速く。game/midtime.js）
+    var pace = window.MidTime ? window.MidTime.plan(groups.map(function (g) { return { ci: g.ci, items: g.items.map(function (q) { return q.m; }) }; }), cfg) : groups.map(function () { return { f: 1, last: true }; });
     var disp = R.clone(prev);
     app.state = disp;
     app.hl = {};
@@ -689,8 +691,8 @@
     var next = function () {
       if (mid !== app.mid) return;
       if (k >= groups.length) { later(function () { if (mid !== app.mid) return; midStop(); done(); }, midMs('afterMs')); return; }
-      var g = groups[k++];
-      var t = Math.max.apply(null, g.items.map(function (q) { return midMove(mid, q.m); }));
+      var p = pace[k], g = groups[k++];
+      var t = Math.max.apply(null, g.items.map(function (q) { return midMove(mid, q.m, p.f); }));
       later(function () {
         if (mid !== app.mid) return;
         var any = false;
@@ -701,7 +703,7 @@
           (dmg[q.key] || []).forEach(function (e) { e.midShown = true; popup(e.at[0], e.at[1], '-' + e.amount, (e.side === 'ally' ? 'ally ' : '') + (e.amount >= 4 ? 'big' : '')); });
         });
         if (g.items.some(function (q) { return q.last; })) Object.keys(mid.bodies).forEach(function (bk) { midDrop(mid, bk, ms + 200); });   // この魔法の姿は、触れ終わったら消える
-        later(next, ms);
+        later(next, p.last ? ms : Math.round(ms * p.f));   // 変わる様子は ms のまま。次へ移るのを早めて重ねる（魔法の最後は変わり終わるまで待つ）
       }, t);
     };
     next();
@@ -721,7 +723,10 @@
     { k: 'swellMs', name: 'ふくらむ', note: '風にあおられて炎がふくらむ', max: 2500 },
     { k: 'kindleMs', name: '火山になる', note: '山脈が火山になる', max: 2500 },
     { k: 'burstMs', name: '吹き上がる', note: '桜吹雪で火山がまるごと吹き上がる', max: 2500 },
-    { k: 'afterMs', name: '名前まで', note: '変わり終わってから決め手の名前まで', max: 2000 }
+    { k: 'afterMs', name: '名前まで', note: '変わり終わってから決め手の名前まで', max: 2000 },
+    { k: 'chainLead', name: '今の速さで見せる数', note: '最初にマスが変わってから、いくつ目まで今の速さか（そのあとは重ねて速く）', max: 10, step: 1 },
+    { k: 'chainRate', name: '速くなり方（％）', note: '次のマスへ移るまでの間を、1つごとに何％にするか。100 で縮めない', max: 100, step: 5 },
+    { k: 'chainCapMs', name: '連鎖の上限', note: '最初に変わり始めてから最後のマスが変わり始めるまで（0 で上限なし）', max: 6000, step: 50 }
   ];
   var midTuneEl = null;
   function midTuneSave() { try { window.localStorage.setItem(MID_KEY, JSON.stringify(midCfg())); } catch (e) { /* 覚えられなくても、このページの間は効く */ } }
@@ -733,8 +738,8 @@
       '<label class="tt-row"><span>燃え移りも<small>ターン終了の燃え移りも、火が移るところを見せる</small></span><input type="checkbox" data-mt="turnEnd"' + (c.turnEnd ? ' checked' : '') + '></label>' +
       MID_ROWS.map(function (r) {
         return '<label class="tt-row"><span>' + esc(r.name) + '<small>' + esc(r.note) + '</small></span>' +
-          '<input type="range" min="0" max="' + r.max + '" step="10" data-mt="' + r.k + '" value="' + c[r.k] + '">' +
-          '<input type="number" min="0" max="' + r.max + '" step="10" data-mt="' + r.k + '" value="' + c[r.k] + '"></label>';
+          '<input type="range" min="0" max="' + r.max + '" step="' + (r.step || 10) + '" data-mt="' + r.k + '" value="' + c[r.k] + '">' +
+          '<input type="number" min="0" max="' + r.max + '" step="' + (r.step || 10) + '" data-mt="' + r.k + '" value="' + c[r.k] + '"></label>';
       }).join('') +
       '<div class="tt-btns"><button type="button" data-mt-again="1" title="最後の発動を、同じ盤面でもう一度見る（発動の直後だけ）">もう一度見る</button><button type="button" data-mt-reset="1">元の値に戻す</button><button type="button" class="primary" data-mt-close="1">閉じる</button></div>';
     midTuneEl.hidden = false;

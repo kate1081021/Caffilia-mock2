@@ -1530,7 +1530,7 @@ html.replaying .so-line.e-l { border-left-width: 5px; }
 #mid-skip[hidden] { display: none; }
 #mid-tune .tt-head { display: flex; flex-direction: column; margin-bottom: 8px; }
 #mid-tune .tt-head small { color: var(--muted); }
-#mid-tune .tt-row { display: grid; grid-template-columns: 7.5em minmax(0, 1fr) 4.2em; align-items: center; gap: 6px; margin: 6px 0; font-size: 13px; }
+#mid-tune .tt-row { display: grid; grid-template-columns: 7.5em minmax(0, 1fr) 5em; align-items: center; gap: 6px; margin: 6px 0; font-size: 13px; }
 #mid-tune .tt-row span { display: flex; flex-direction: column; }
 #mid-tune .tt-row span small { color: var(--muted); font-size: 10px; }
 #mid-tune .tt-row select { grid-column: 2 / -1; }
