@@ -116,7 +116,7 @@
 ### 公開（Cloudflare）
 
 - 公開先: https://caffilia-jkwzvlbc7.kate108superstar.workers.dev/ （最新版は `/latest/`）
-- `node tools/publish.js` が、index.html の読むファイルと `game/img/` の画像、共有の置き場所のプログラムを `publish/` に写して push する。Cloudflare が2〜3分で公開する。`publish/` はこのリポジトリとは別の private な git リポジトリで、このリポジトリには入れない。
+- `node tools/publish.js` が、index.html の読むファイルと `game/img/` の画像、`game/fonts/` のフォント、共有の置き場所のプログラムを `publish/` に写して push する。Cloudflare が2〜3分で公開する。`publish/` はこのリポジトリとは別の private な git リポジトリで、このリポジトリには入れない。
 - 公開はオーナーが頼んだときだけ（外に出る操作）。手順はスキル `cloudflare-publish`（「クラウドフレアにあげて」）。
 - `publish/` はオーナーのパソコンにだけある。クラウドのセッションからは公開できないので、オーナーのパソコンのセッションに頼む。
 - 共有のしくみ（`tools/stage_worker.mjs`・画面の共有の部分）を変えたら、公開したあと公開先でも確かめる。

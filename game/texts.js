@@ -24,6 +24,7 @@
       "shoot": "撃つ",
       "wait": "待機",
       "fire": "発動",
+      "midSkip": "スキップ",
       "endTurn": "ターン終了",
       "combo": "合体！",
       "chain": " → ",

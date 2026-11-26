@@ -3218,6 +3218,161 @@ test('overrides: このシナリオの中だけで効き、ほかのシナリオ
   eq([tile(r.state, 3, 3), tile(r.state, 3, 2), tile(r.state, 3, 0), tile(r.state, 4, 3)], ['mountain', 'river', 'river', 'empty'], '上の斜面から上へ。水の向き（右）には流れない');
 });
 
+console.log('\n■ 途中の見せ方（魔法が触れた瞬間の並び。オーナー 11/16・11/17）');
+
+// cast の出来事の trace を「何が・何をした・どこ・何から何に」の短い字に
+function traceOf(r) {
+  var out = [];
+  r.events.forEach(function (e) {
+    if (e.type !== 'cast') return;
+    (e.trace || []).forEach(function (m) {
+      out.push((m.body || m.by) + ' ' + m.what + ' ' + m.cells.map(function (c) { return c.x + ',' + c.y + (c.from !== c.to ? ' ' + c.from + '>' + c.to : ''); }).join(' ') + (m.beat ? ' #' + m.beat : ''));
+    });
+  });
+  return out;
+}
+
+test('燃え広がり: 風が炎に当たる → 炎がふくらむ → 風下へ1マスずつ流れて、触れた森が燃える。ダメージは燃えたマスの瞬間', function () {
+  var s = board(['......', '.s.FF.', '......', '......', '......', '......']);
+  var e = tough(s, R.addEnemy(s, 'fire', 4, 1));
+  var r = fire(s, R.addAlly(s, 'wind', 0, 1, 'right'), 'right');
+  eq(traceOf(r), ['wind fan 1,1', 'fire swell 1,1', 'fire spread 2,1 empty>smallfire', 'fire spread 3,1 forest>fire', 'fire spread 4,1 forest>fire']);
+  var d = r.events.filter(function (x) { return x.type === 'damage' && x.id === e.id; })[0];
+  eq([d.at, d.when], [[4, 1], 4], '当たったマスと、その瞬間');
+});
+test('燃え広がりが山に届く: 流れて触れたあと、山脈ごと一度に火山になる（kindle）', function () {
+  var s = board(['......', '.s.M..', '...M..', '......', '......', '......']);
+  var r = fire(s, R.addAlly(s, 'wind', 0, 1, 'right'), 'right');
+  eq(traceOf(r), ['wind fan 1,1', 'fire swell 1,1', 'fire spread 2,1 empty>smallfire', 'fire kindle 3,1 mountain>volcano 3,2 mountain>volcano']);
+});
+test('置く・点ける: 形のマスすべてに同時に触れる（cast）。何に変わったかは形を全部済ませてから', function () {
+  var s = board(['.....', '.....', '..F..', '.....', '.....']);
+  var r = fire(s, R.addAlly(s, 'fire', 2, 3, 'up'), 'up');
+  eq(traceOf(r), ['fire cast 2,2 forest>fire']);
+});
+test('水: 正面へ進んで、触れた空きが水たまりになる', function () {
+  var s = empty(5);
+  var r = fire(s, R.addAlly(s, 'water', 2, 4, 'up'), 'up');
+  eq(traceOf(r), ['water spread 2,3 empty>puddle']);
+});
+test('水: 炎を消して止まる（止まった所も変わる）。人に当たって止まり、ダメージはそのマスの瞬間', function () {
+  var s = board(['.....', '.....', '..X..', '.....', '.....']);
+  eq(traceOf(fire(s, R.addAlly(s, 'water', 2, 3, 'up'), 'up')), ['water stop 2,2 fire>empty']);
+  var s2 = empty(5);
+  var en = tough(s2, R.addEnemy(s2, 'fire', 2, 3));
+  var r2 = fire(s2, R.addAlly(s2, 'water', 2, 4, 'up'), 'up');
+  eq(traceOf(r2), ['water stop 2,3 empty>puddle'], '人の足元も水たまり');
+  var d = r2.events.filter(function (x) { return x.type === 'damage' && x.id === en.id; })[0];
+  eq([d.at, d.when], [[2, 3], 0]);
+});
+test('山に水: 水が山の斜面で止まり、そこから下りへ川が1マスずつ流れ下る（川の姿は向きごと）', function () {
+  var s = board(['......', '......', '......', '.MM...', '......', '......']);
+  var r = fire(s, R.addAlly(s, 'water', 2, 4, 'up'), 'up');
+  eq(traceOf(r), ['water stop 2,3', 'river-right spread 3,3 empty>river', 'river-right spread 4,3 empty>river', 'river-right spread 5,3 empty>river']);
+});
+test('山の頂上に水: 4方向へ同時に流れ下る（k 歩目どうしが同じ拍）', function () {
+  var s = board(['.....', '.....', '..M..', '.....', '.....']);
+  var r = fire(s, R.addAlly(s, 'water', 2, 3, 'up'), 'up');
+  var t = traceOf(r);
+  eq(t[0], 'water stop 2,2', '頂上で止まる');
+  eq(t.slice(1, 5).map(function (x) { return x.split(' ')[0] + ' ' + x.split(' ').pop(); }), ['river-up #1', 'river-right #1', 'river-down #1', 'river-left #1'], '1歩目は4本とも同じ拍');
+  eq(t.slice(5, 9).map(function (x) { return x.split(' ').pop(); }), ['#2', '#2', '#2', '#2'], '2歩目も同じ拍');
+  eq(t.length, 9, '水1つと、川4本×2歩');
+});
+test('桜吹雪: 風が火山に当たる → 火山がまるごと吹き上がって山に戻る（burst）→ 花びらが扇へ1段ずつ舞い散る（scatter）', function () {
+  var s = board(['.......', '.V.....', '.V.....', '.......', '.......', '.......', '.......']);
+  var en = tough(s, R.addEnemy(s, 'fire', 3, 2));
+  var r = fire(s, R.addAlly(s, 'wind', 0, 1, 'right'), 'right');
+  eq(traceOf(r), [
+    'wind fan 1,1',
+    'petals burst 1,1 volcano>mountain 1,2 volcano>mountain',
+    'petals scatter 2,1 empty>petals 2,2 empty>petals',
+    'petals scatter 3,0 empty>petals 3,1 empty>petals 3,2 empty>petals 3,3 empty>petals',
+    'petals scatter 4,0 empty>petals 4,1 empty>petals 4,2 empty>petals 4,3 empty>petals 4,4 empty>petals'
+  ]);
+  var d = r.events.filter(function (x) { return x.type === 'damage' && x.id === en.id; })[0];
+  eq([d.at, d.when], [[3, 2], 3], '扇の2段目にいた敵は、2段目が舞う瞬間に当たる');
+});
+// 最後の瞬間の自然が、結果の盤面と同じ（記すだけで、結果は変えない）
+function sameAsBoard(r, st) {
+  var last = {};
+  r.events.forEach(function (e) { (e.trace || []).forEach(function (m) { m.cells.forEach(function (c) { last[c.x + ',' + c.y] = c.to; }); }); });
+  Object.keys(last).forEach(function (k) { var p = k.split(','); eq(last[k], tile(st || r.state, +p[0], +p[1]), k + ' の最後の瞬間の自然が、結果の盤面と同じ'); });
+}
+test('ターン終了の燃え移り（段3）: 隣の炎から火が移る。同時に決まるので全部同じ拍', function () {
+  var s = board(['.....', '.XF..', '.F...', '.....', '.....']);
+  R.addAlly(s, 'water', 4, 4);
+  var r = R.endTurn(s);
+  var e = r.events.filter(function (x) { return x.type === 'fireSpread'; })[0];
+  eq(e.trace.map(function (m) { return m.at.join(',') + ' ' + m.dir + ' ' + m.cells[0].from + '>' + m.cells[0].to + ' #' + m.beat; }),
+    ['2,1 right forest>fire #1', '1,2 down forest>fire #1'], '火の元から、移る向き');
+  eq(e.trace[0].body !== e.trace[1].body, true, '火は1つずつ別の姿で移る');
+});
+test('感電（段4）: 雷がジグザグに走って水に落ち（stop）、つながった水に一瞬で走る（kindle。自然は変わらない）', function () {
+  var s = board(['......', '.RRRR.', '...P..', '......', '......', '......']);
+  var onP = tough(s, R.addEnemy(s, 'fire', 3, 2));
+  var r = fire(s, R.addAlly(s, 'thunder', 2, 5), 'up');
+  var t = traceOf(r);
+  eq(t.slice(0, 4), ['thunder pass 2,4', 'thunder pass 3,3', 'thunder pass 2,2', 'thunder stop 3,1']);
+  eq([t.length, t[4].split(' ').slice(0, 2).join(' '), t[4].split(' ').length - 2], [5, 'thunder kindle', 5], 'つながった水5マスにいっしょに');
+  var d = r.events.filter(function (x) { return x.type === 'damage' && x.id === onP.id; })[0];
+  eq(d.when, 4, '水の上の敵は、雷が水に走った瞬間に当たる');
+  sameAsBoard(r);
+});
+test('凍結（段4）: 冷気が進んで水に触れて止まり、触れた所から波で凍っていく（wave は歩数）', function () {
+  var s = board(['.....', '.....', '.RRR.', '.....', '.....']);
+  var r = fire(s, R.addAlly(s, 'ice', 2, 4), 'up');
+  var t = traceOf(r), m = r.events.filter(function (e) { return e.type === 'cast'; })[0].trace.slice(-1)[0];
+  eq(t.slice(0, 2), ['ice pass 2,3', 'ice stop 2,2'], '冷気が進み、水に触れて止まる（まだ凍っていない）');
+  eq([m.what, m.cells.map(function (c) { return c.x + ',' + c.y + ' ' + c.from + '>' + c.to; }), m.wave], ['kindle', ['2,2 river>ice', '3,2 river>ice', '1,2 river>ice'], [0, 1, 1]]);
+  sameAsBoard(r);
+});
+test('火の渦（段4）: 火が風に入ると、2×2がいっしょに渦になって燃え上がる（kindle）', function () {
+  var s = board(['.....', '.....', '..B..', '.....', '.....']);
+  var r = fire(s, R.addAlly(s, 'fire', 2, 3), 'up');
+  var m = r.events.filter(function (e) { return e.type === 'cast'; })[0].trace.filter(function (x) { return x.what === 'kindle'; })[0];
+  eq([m.by, m.cells.length, m.cells.every(function (c) { return c.to === 'firewhirl'; })], ['fire', 4, true]);
+  sameAsBoard(r);
+});
+test('連鎖を短く（game/midtime.js。オーナー 11/19）: 近づく所と最初に変わるマスは今の速さ。2マス目から次へ移る間だけ縮み、変わる長さはそのまま。上限に収まる', function () {
+  var T = require('../game/midtime.js');
+  var cfg = { moveMs: 240, touchMs: 200, changeMs: 480, swellMs: 460, kindleMs: 760, burstMs: 760, afterMs: 260, chainLead: 1, chainRate: 60, chainCapMs: 1500 };
+  var s = board(['.........', '.........', '.........', '.........', '.........', '.MM......', '.........', '.........', '.........']);
+  var g = T.groupsOf(fire(s, R.addAlly(s, 'water', 2, 6), 'up').events.filter(function (e) { return e.type === 'cast'; })[0].trace, 0);
+  var p = T.plan(g, cfg), old = T.total(g, Object.assign({}, cfg, { chainRate: 100, chainCapMs: 0 }));
+  eq([g.length, old], [7, 240 + 200 + 6 * (240 + 480) + 260], '山に当たって止まり、川が6マス流れる。縮めなければ今までと同じ長さ');
+  eq([p[0].f, p[1].f], [1, 1], '山に当たる所と、最初に川になるマスは今の速さ');
+  ok(p.slice(2).every(function (q, i) { return q.f < p[i + 1].f; }), '2マス目からだんだん速く');
+  ok(p.every(function (q) { return q.touch === 480 || q.touch === 200; }), '変わる長さは縮めない');
+  ok(p.slice(1, -1).every(function (q) { return q.gap < q.touch || q.f === 1; }) && p[6].gap === 480, '前のマスが変わり終わる前に次が始まる。最後は変わり終わるまで');
+  var span = p.slice(1, -1).reduce(function (t, q) { return t + q.move + q.gap; }, 0) + p[6].move - p[1].move;
+  ok(span <= 1500 + 1, '最初に変わり始めてから最後が変わり始めるまで、上限の中: ' + span);
+  var c2 = Object.assign({}, cfg, { chainCapMs: 600 }), p2 = T.plan(g, c2);
+  var span2 = p2.slice(1, -1).reduce(function (t, q) { return t + q.move + q.gap; }, 0) + p2[6].move - p2[1].move;
+  eq([p2[1].f, Math.abs(span2 - 600) <= 3], [1, true], '上限を下げても、最初のマスは縮めない（' + span2 + '）');
+});
+test('桜吹雪（盤の奥までの扇 toEdge）も同じ瞬間を記し、最後の瞬間の自然が結果の盤面と同じ', function () {
+  var keep = B.eruption.toEdge;
+  B.eruption.toEdge = true;
+  try {
+    var s = board(['.......', '.VV....', '.......', '.......', '.......', '.......', '.......']);
+    var r = fire(s, R.addAlly(s, 'wind', 0, 1, 'right'), 'right');
+    var t = traceOf(r);
+    eq(t.slice(0, 2), ['wind fan 1,1', 'petals burst 1,1 volcano>mountain 2,1 volcano>mountain']);
+    eq(t.slice(2).every(function (x) { return x.indexOf('petals scatter ') === 0; }) && t.length > 3, true, '扇が1段ずつ');
+    var last = {};
+    r.events.forEach(function (e) { (e.trace || []).forEach(function (m) { m.cells.forEach(function (c) { last[c.x + ',' + c.y] = c.to; }); }); });
+    Object.keys(last).forEach(function (k) { var p = k.split(','); eq(last[k], tile(r.state, +p[0], +p[1]), k); });
+  } finally { B.eruption.toEdge = keep; }
+});
+test('途中の見せ方を記しても、盤面の結果は変わらない（記すだけ）', function () {
+  var s = board(['......', '.s.FF.', '......', '.MM...', '......', '......']);
+  var r = fire(s, R.addAlly(s, 'wind', 0, 1, 'right'), 'right');
+  var last = {};
+  r.events.forEach(function (e) { (e.trace || []).forEach(function (m) { m.cells.forEach(function (c) { last[c.x + ',' + c.y] = c.to; }); }); });
+  Object.keys(last).forEach(function (k) { var p = k.split(','); eq(last[k], tile(r.state, +p[0], +p[1]), k + ' の最後の瞬間の自然が、結果の盤面と同じ'); });
+});
+
 // ---------------------------------------------------------------
 console.log('\n' + passed + ' 件成功 / ' + failed.length + ' 件失敗');
 if (failed.length) {

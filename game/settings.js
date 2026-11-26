@@ -28,6 +28,14 @@
     { key: '--enemy-fc', name: '敵の予告', note: '紫の印', def: '#7c3aed' },
     { key: '--gold', name: '光る印', note: '選んでいる・今の状態', def: '#f5c518' }
   ];
+  // 文字の形（フォント。オーナー 11/19「フォントを変更できるようにしたい」）。key がないのは元のまま（style.css の body の字）。
+  //   足すときは tools/make_font.js で game/fonts/<key>.js を作り、ここに並べる。FONT_BASE は、そのフォントにない字のときの代わり（style.css と同じ）
+  var FONTS = [
+    { key: '', name: '元のまま', note: 'ヒラギノ角ゴ・游ゴシック など（そのパソコンの字）' },
+    { key: 'rocknroll', name: 'ロックンロール', note: 'RocknRoll One。丸くて太い字', family: 'RocknRoll One' }
+  ];
+  var FONT_BASE = '"Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", Meiryo, system-ui, sans-serif';
+  function fontOf(key) { return typeof key === 'string' && key ? FONTS.filter(function (f) { return f.key === key; })[0] || null : null; }
   var CACHE_KEY = 'cafilia-mock-settings';
   var MAX_NAME = 12;   // 名前の長さ
   var MAX_LABEL = 3;   // マップに出る字の長さ
@@ -84,12 +92,13 @@
       var v = str(s.synergies[k], MAX_NAME);
       if (k && k.length <= 20 && v) out.synergies[k] = v;
     });
+    if (fontOf(s.font)) out.font = s.font;
     if (typeof s.at === 'number') out.at = s.at;
     return out;
   }
   function isEmpty(s) {
     s = clean(s);
-    return !Object.keys(s.colors).length && !Object.keys(s.tiles).length && !Object.keys(s.magics).length && !Object.keys(s.synergies).length && !Object.keys(s.pieces).length && !Object.keys(s.talk).length;
+    return !s.font && !Object.keys(s.colors).length && !Object.keys(s.tiles).length && !Object.keys(s.magics).length && !Object.keys(s.synergies).length && !Object.keys(s.pieces).length && !Object.keys(s.talk).length;
   }
   // 色 ⇄ RGB（0〜255 の3つの数）
   function rgbOf(hex) { return isHex(hex) ? [1, 3, 5].map(function (i) { return parseInt(hex.slice(i, i + 2), 16); }) : [0, 0, 0]; }
@@ -108,6 +117,19 @@
     });
     // 会話のキャラの大きさと位置（style.css の #talk が読む）
     Object.keys(TALK).forEach(function (k) { if (s.talk[k] !== undefined) st.setProperty('--talk-' + k, s.talk[k]); else st.removeProperty('--talk-' + k); });   // ない値は style.css の元の値
+    applyFont(doc, s.font);
+  }
+  // 文字の形（style.css の body が --font-main を読む）。選んだフォントのファイル（game/fonts/<key>.js）は、選んだときに1度だけ読む
+  function applyFont(doc, key) {
+    var f = fontOf(key), st = doc.documentElement.style;
+    if (!f) { st.removeProperty('--font-main'); return; }
+    if (!doc.getElementById('font-file-' + f.key) && doc.head) {
+      var sc = doc.createElement('script');
+      sc.id = 'font-file-' + f.key;
+      sc.src = 'game/fonts/' + f.key + '.js';
+      doc.head.appendChild(sc);
+    }
+    st.setProperty('--font-main', JSON.stringify(f.family) + ', ' + FONT_BASE);
   }
 
   // 名前を当てる。R: rules.js（TILE_INFO・MAGIC_INFO）、T: texts.js（finishers）。最初に元の名前を覚え、設定にないものは元に戻す
@@ -152,7 +174,7 @@
   }
 
   var api = {
-    COLORS: COLORS, MAX_NAME: MAX_NAME, MAX_LABEL: MAX_LABEL, CACHE_KEY: CACHE_KEY, PIECES: PIECES, TALK: TALK, okTalk: okTalk, okBoard: okBoard, okPct: okPct, pieceSize: pieceSize,
+    COLORS: COLORS, FONTS: FONTS, fontOf: fontOf, MAX_NAME: MAX_NAME, MAX_LABEL: MAX_LABEL, CACHE_KEY: CACHE_KEY, PIECES: PIECES, TALK: TALK, okTalk: okTalk, okBoard: okBoard, okPct: okPct, pieceSize: pieceSize,
     clean: clean, isEmpty: isEmpty, rgbOf: rgbOf, hexOf: hexOf, colorDef: colorDef,
     applyColors: applyColors, applyNames: applyNames, originals: function (R, T) { return originals(R, T); },
     cacheGet: cacheGet, cacheSet: cacheSet
