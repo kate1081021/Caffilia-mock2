@@ -899,7 +899,8 @@ test('旋風の竜巻に火でセンタクキ。何も残らない', function ()
 B.tornadoRecipe = 'off';
 B.windMode = 'breeze';
 
-console.log('\n■ 【新案・試し】風の形 2マス（風が残る）・火の渦');
+console.log('\n■ 【新案・試し】風の形 2マス（風が残る）・火の渦（オーナー 11/26 から切。ここでは入にして確かめる）');
+B.ideas.fireWhirl = true;
 
 B.windMode = 'breeze';
 test('風は正面2マス。通り道の空きに風が残り、敵は運ばれる', function () {
@@ -975,6 +976,7 @@ test('元の形（4マス）に切り替えると、正面4マスまで吹き抜
     eq(r.state.tiles.filter(function (t) { return t === 'breeze'; }).length, 0);
   } finally { B.windMode = 'breeze'; }
 });
+B.ideas.fireWhirl = false;
 
 test('風・強風・花びらのマスにも、草・土・山・水は空きと同じく効く（空気の中のもの・すぐ消える跡。11/03）', function () {
   ['breeze', 'gale', 'petals'].forEach(function (air) {
@@ -987,9 +989,27 @@ test('風・強風・花びらのマスにも、草・土・山・水は空き�
       eq(tile(r.state, cells[0][0], cells[0][1]), p[1], tileName(air) + 'に' + p[0]);
     });
   });
-  // 火は今までどおり、吹いている風に入ると火の渦。花びらは燃えない
+  // 火も、吹いている風には空きと同じく小さな炎（火の渦は切。オーナー 11/26）。入にすると火の渦
   var s2 = board(['......', '......', '......', '..B...', '......', '......']);
-  eq(names(fire(s2, R.addAlly(s2, 'fire', 2, 4), 'up').events, 'finisher'), ['火の渦']);
+  var r2 = fire(s2, R.addAlly(s2, 'fire', 2, 4), 'up');
+  eq([names(r2.events, 'finisher'), tile(r2.state, 2, 3)], [[], 'smallfire']);
+  var s3 = board(['......', '......', '......', '..B...', '......', '......']);
+  B.ideas.fireWhirl = true;
+  try { eq(names(fire(s3, R.addAlly(s3, 'fire', 2, 4), 'up').events, 'finisher'), ['火の渦']); } finally { B.ideas.fireWhirl = false; }
+});
+test('火の渦を切ると（標準）: 風に火は小さな炎だけ。あと一手のヒントにも出ない。敵の火でも同じ', function () {
+  var s = board(['......', '......', '..B...', '..B...', '......', '......']);
+  var e = R.addEnemy(s, 'fire', 3, 2);
+  var r = fire(s, R.addAlly(s, 'fire', 2, 4), 'up');
+  eq([names(r.events, 'finisher'), tile(r.state, 2, 3), tile(r.state, 2, 2), dealt(r, e.id)], [[], 'smallfire', 'breeze', 0]);
+  ok(!R.nextHints(s).some(function (h) { return h.name === '火の渦'; }), 'ヒントに火の渦が出ない');
+  var s2 = empty(6, true);
+  var en = R.addEnemy(s2, 'fire', 2, 0);
+  intend(s2, en, 'down');
+  var w = R.addAlly(s2, 'wind', 2, 3);
+  var st = R.act(s2, w.id, { dir: 'up' }).state;
+  var after = R.endTurn(st);
+  ok(!after.events.some(function (ev) { return ev.type === 'finisher'; }), '敵の火が風に入っても決め手は起きない');
 });
 test('一斉: 風と同じターンに土・水を撃つと、構える順番を入れ替えても、風の通り道に同じく山・水たまりができる（11/03）', function () {
   var keep = B.turnMode; B.turnMode = 'simul';
@@ -1071,7 +1091,7 @@ test('森なしの火 → 風では、弱い炎（威力は弱い炎のまま）
   eq(names(r.events, 'finisher'), ['燃え広がり']);
   eq(dealt(r, e.id), B.fire.weakDamage);
 });
-test('森なしの風 → 火（火の渦）は弱い炎。2×2に森があれば、そのマスは強い炎', function () {
+test('森なしの風 → 火（火の渦）は弱い炎。2×2に森があれば、そのマスは強い炎（火の渦を入にして）', function () { B.ideas.fireWhirl = true; try { 
   var s = board(['......', '......', '..B...', '..B...', '......', '......']);
   var e = tough(s, R.addEnemy(s, 'fire', 3, 2));
   var a = R.addAlly(s, 'fire', 2, 4);
@@ -1083,7 +1103,7 @@ test('森なしの風 → 火（火の渦）は弱い炎。2×2に森があれ�
   var r2 = fire(s2, a2, 'up');
   eq(names(r2.events, 'finisher'), ['火の渦']);
   eq(R.findUnit(r2.state, e2.id), null, '森の上の敵は強い炎で倒れる');
-});
+ } finally { B.ideas.fireWhirl = false; } });
 test('1人が強い炎と弱い炎の両方に当たっても、1発につき1回（大きい方）', function () {
   var s = board(['......', '..F...', '......', '..X...', '......', '......']);
   var w = R.addAlly(s, 'wind', 2, 5);
@@ -1503,7 +1523,7 @@ test('倒れた敵の予告は発動しない', function () {
   eq(casts(r.events, e1.id).length, 0, '倒れた敵は撃たない');
   eq(casts(r.events, e2.id).length, 1, 'ほかの敵は撃つ');
 });
-test('発動はターン終了処理より先（味方の風に敵の火が当たると火の渦になる）', function () {
+test('発動はターン終了処理より先（味方の風に敵の火が当たると火の渦になる。火の渦を入にして）', function () { B.ideas.fireWhirl = true; try { 
   var s = empty(6, true);
   var e = R.addEnemy(s, 'fire', 2, 0);
   intend(s, e, 'down');                                // (2,1) に火
@@ -1513,7 +1533,7 @@ test('発動はターン終了処理より先（味方の風に敵の火が当�
   var r = R.endTurn(st);
   var names2 = r.events.map(function (ev) { return ev.type === 'finisher' ? ev.name : ev.type; });
   ok(names2.indexOf('火の渦') >= 0 && names2.indexOf('火の渦') < names2.indexOf('turnEnd'), names2.join(','));
-});
+ } finally { B.ideas.fireWhirl = false; } });
 test('予告を決める時点で、自分や他の敵を巻き込む組み合わせは選ばれない', function () {
   var s = empty(6, true);
   var e = R.addEnemy(s, 'grass', 2, 0);                // 下向き: (2,2)(1,3)(2,3)(3,3)
@@ -2587,7 +2607,7 @@ test('強風: 強風で起こした燃え広がりは遠くまで走る（＋2�
   var far = 7 - (B.spread.maxLength + 2);
   eq([tile(r.state, 3, far), tile(r.state, 3, far - 1)], ['smallfire', 'empty']);
 }, { galeLength: 4, galeSpreadBonus: 2 }); });
-test('強風: 火を入れると火の渦（風と同じ）。ターン終了でやむ', function () { withGrow(function () {
+test('強風: 火を入れると火の渦（風と同じ。火の渦を入にして）。ターン終了でやむ', function () { withGrow(function () { B.ideas.fireWhirl = true; try { 
   var s = board(['......', '......', '......', '..b...', '......', '......']);
   var a = R.addAlly(s, 'fire', 2, 4);
   var r = fire(s, a, 'up');
@@ -2595,7 +2615,7 @@ test('強風: 火を入れると火の渦（風と同じ）。ターン終了で
   var s2 = board(['......', '......', '......', '..b...', '......', '......']);
   R.addAlly(s2, 'fire', 0, 5);
   eq(tile(R.endTurn(s2).state, 2, 3), 'empty');
-}); });
+ } finally { B.ideas.fireWhirl = false; } }); });
 test('風: 敵の風も同じく、こちらの風を強風に育てる', function () { withGrow(function () {
   var s = board(['......', '......', '..B...', '......', '......', '......'], true);
   var e = R.addEnemy(s, 'wind', 2, 0);
@@ -3327,13 +3347,13 @@ test('凍結（段4）: 冷気が進んで水に触れて止まり、触れた�
   eq([m.what, m.cells.map(function (c) { return c.x + ',' + c.y + ' ' + c.from + '>' + c.to; }), m.wave], ['kindle', ['2,2 river>ice', '3,2 river>ice', '1,2 river>ice'], [0, 1, 1]]);
   sameAsBoard(r);
 });
-test('火の渦（段4）: 火が風に入ると、2×2がいっしょに渦になって燃え上がる（kindle）', function () {
+test('火の渦（段4）: 火が風に入ると、2×2がいっしょに渦になって燃え上がる（kindle。火の渦を入にして）', function () { B.ideas.fireWhirl = true; try { 
   var s = board(['.....', '.....', '..B..', '.....', '.....']);
   var r = fire(s, R.addAlly(s, 'fire', 2, 3), 'up');
   var m = r.events.filter(function (e) { return e.type === 'cast'; })[0].trace.filter(function (x) { return x.what === 'kindle'; })[0];
   eq([m.by, m.cells.length, m.cells.every(function (c) { return c.to === 'firewhirl'; })], ['fire', 4, true]);
   sameAsBoard(r);
-});
+ } finally { B.ideas.fireWhirl = false; } });
 test('連鎖を短く（game/midtime.js。オーナー 11/19）: 近づく所と最初に変わるマスは今の速さ。2マス目から次へ移る間だけ縮み、変わる長さはそのまま。上限に収まる', function () {
   var T = require('../game/midtime.js');
   var cfg = { moveMs: 240, touchMs: 200, changeMs: 480, swellMs: 460, kindleMs: 760, burstMs: 760, afterMs: 260, chainLead: 1, chainRate: 60, chainCapMs: 1500 };
