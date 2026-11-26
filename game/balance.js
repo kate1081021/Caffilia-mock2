@@ -164,6 +164,9 @@
       earthSmother: true,      // 土をかぶせて火を消す: 炎・小さな炎に土を盛ると、火は埋まって山になる
       windClearsMirage: true,  // 風で蜃気楼が晴れる: 風の通り道の蜃気楼は消える
       spreadMeltsIce: true,    // 燃え広がりは氷を溶かす: 通り道の氷は水たまりになる
+      fireWhirl: false,        // 火の渦: 吹いている風（風・強風・つむじ風）に火が入ると、2×2の渦になって燃え上がる。
+                               //   オーナー 11/26「一度消して。Web からも消そう」で切（Unity モックにも持っていかない）。
+                               //   切: 風は空きと同じなので、火を当てると小さな炎がつくだけ（ほかの魔法と同じ扱い）
       grassWater: true,        // 草に水で森（オーナー 11/10「合う」→「標準にする」）: 空きに草で草むら。
                                //   草むらに水（水の魔法・川・風で運ばれた水）が当たると、水を吸って森に育つ。水はそこで止まる（森で止まるのと同じ）。
                                //   切: 元の動き（空きに草でいきなり森。草むらに水は水たまり）。ステージごとには切り替えない（魔法の効き方はどのステージでも同じ。オーナー 11/12。stages_io.js の STAGE_OVERRIDES）
@@ -224,7 +227,7 @@
     nextHints: [
       { tile: 'tornado', magic: 'fire', name: 'センタクキ', recipe: ['windWater', 'senpu'] },
       { tile: 'tornado', magic: 'water', name: 'センタクキ', recipe: 'windWind' },
-      { tile: 'breeze', magic: 'fire', name: '火の渦' },
+      { tile: 'breeze', magic: 'fire', name: '火の渦', idea: 'fireWhirl' },   // idea: ideas のその案が入のときだけ
       { tile: 'firewhirl', magic: 'water', name: 'センタクキ' },
       { tile: 'deadforest', magic: 'fire', name: 'オバケヤシキ' }
     ],

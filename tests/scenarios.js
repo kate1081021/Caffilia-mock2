@@ -287,7 +287,7 @@ scenario('7d. 「燃え広がり」シナリオ: 森なしの火 → 風は弱�
 // 敵の予告を利用する（敵は 動いて予告 → 味方 → 発動 → ターン終了 の順）
 function enemyAt(g, letter) { return R.enemiesOf(g.state).filter(function (e) { return e.letter === letter; })[0]; }
 
-scenario('8. 【敵】敵の火を使う: 敵Aの予告先に風を吹かせる → 敵の火で火の渦 → 隣の敵Bが巻き込まれる',
+scenario('8. 【敵】敵の火を使う: 敵Aの予告先に風を吹かせる → 敵の火で火の渦 → 隣の敵Bが巻き込まれる（火の渦はオーナー 11/26 から切。ここでは入にして確かめる）',
   function () { return R.startBattle(R.loadPreset('useEnemyFire')).state; },
   function (g) {
     var a = enemyAt(g, 'A'), b = enemyAt(g, 'B');
@@ -301,7 +301,7 @@ scenario('8. 【敵】敵の火を使う: 敵Aの予告先に風を吹かせる 
     g.expectLog('敵Bは倒れた');
     check(!enemyAt(g, 'B'), '敵Bは敵Aの火の渦の強い炎（森の上）に巻き込まれて倒れた（敵Bの予告は発動しない）');
     check(R.alliesOf(g.state).length === 3, '味方は無事');
-  });
+  }, { 'ideas.fireWhirl': true });
 
 scenario('9. 【敵】罠に踏み込む: 避けない敵Aは炎を踏み越えて来た所から／避ける敵Bは炎の列がある間は出られない（炎は燃え尽きない。オーナー 11/03）',
   function () { return hp20(function () { return R.startBattle(R.loadPreset('trap')).state; }); },

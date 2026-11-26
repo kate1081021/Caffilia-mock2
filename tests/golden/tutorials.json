@@ -1,0 +1,863 @@
+{
+ "format": "cafilia-golden-tutorials",
+ "version": 1,
+ "source": "共有の置き場所 GET /api/all の tutorials（order.tut の順）",
+ "fetched": "2026-11-26",
+ "stages": [
+  {
+   "key": "tmwglv3ntkh8",
+   "def": {
+    "id": "tmwglv3ntkh8",
+    "name": "風・ドライヤー",
+    "tutorial": true,
+    "rows": [
+     ".",
+     ".",
+     "X",
+     ".",
+     "."
+    ],
+    "allies": [
+     [
+      "wind",
+      0,
+      4,
+      {
+       "facing": "up"
+      }
+     ]
+    ],
+    "enemies": [
+     [
+      "fire",
+      0,
+      0,
+      {
+       "aim": "count",
+       "avoid": "wall",
+       "cross": "none",
+       "stand": "still"
+      },
+      "down"
+     ]
+    ],
+    "template": "annihilate",
+    "conditions": [
+     {
+      "id": "npcDown",
+      "when": [
+       "afterDamage"
+      ],
+      "if": {
+       "see": "died",
+       "where": {
+        "side": "ally",
+        "npc": true
+       }
+      },
+      "then": "lose",
+      "text": "構える味方が倒れる",
+      "done": "構える味方が倒れた…（失敗）",
+      "showIf": {
+       "see": "units",
+       "where": {
+        "side": "ally",
+        "npc": true
+       },
+       "min": 1
+      }
+     },
+     {
+      "id": "allDown",
+      "when": [
+       "afterDamage"
+      ],
+      "if": {
+       "all": [
+        {
+         "see": "died",
+         "where": {
+          "side": "ally"
+         }
+        },
+        {
+         "see": "units",
+         "where": {
+          "side": "ally",
+          "npc": false
+         },
+         "eq": 0
+        }
+       ]
+      },
+      "then": "lose",
+      "text": "味方が全員倒れる",
+      "done": "味方が全員倒れた…（敗北）"
+     },
+     {
+      "id": "killAll",
+      "when": [
+       "afterDamage"
+      ],
+      "if": {
+       "all": [
+        {
+         "see": "died",
+         "where": {
+          "side": "enemy"
+         }
+        },
+        {
+         "see": "units",
+         "where": {
+          "side": "enemy"
+         },
+         "eq": 0
+        }
+       ]
+      },
+      "then": "win",
+      "text": "敵を全員倒す",
+      "done": "敵を全員倒した！（勝利）"
+     }
+    ],
+    "short": "ドライヤー"
+   },
+   "texts": {
+    "name": "ドライヤー",
+    "goal": "敵を倒そう！",
+    "hint": {
+     "simul": "",
+     "single": ""
+    },
+    "win": "",
+    "lose": "",
+    "scenes": {
+     "start": [],
+     "win": [],
+     "lose": []
+    }
+   }
+  },
+  {
+   "key": "tmwgat3vgd3j",
+   "def": {
+    "id": "tmwgat3vgd3j",
+    "name": "① 重ねる",
+    "tutorial": 1,
+    "rows": [
+     "...FF",
+     "...FF",
+     ".....",
+     ".....",
+     "....."
+    ],
+    "allies": [
+     [
+      "wind",
+      0,
+      1,
+      {
+       "facing": "right",
+       "npc": true
+      }
+     ],
+     [
+      "fire",
+      0,
+      3,
+      {
+       "facing": "right"
+      }
+     ]
+    ],
+    "enemies": [
+     [
+      "mount",
+      4,
+      1,
+      {
+       "aim": "count",
+       "avoid": "wall",
+       "cross": "none",
+       "stand": "march"
+      },
+      "left"
+     ]
+    ],
+    "talk": {
+     "before": [
+      {
+       "who": "charA",
+       "side": "left",
+       "text": "あんな強そうな敵、倒せないよ！！"
+      },
+      {
+       "who": "cmwgjzhrfjj8",
+       "side": "right",
+       "text": "こういう時は、魔法を重ねてシナジーを起こすのよ"
+      }
+     ],
+     "after": []
+    },
+    "enemyOnly": [
+     "mount"
+    ],
+    "template": "annihilate",
+    "conditions": [
+     {
+      "id": "npcDown",
+      "when": [
+       "afterDamage"
+      ],
+      "if": {
+       "see": "died",
+       "where": {
+        "side": "ally",
+        "npc": true
+       }
+      },
+      "then": "lose",
+      "text": "構える味方が倒れる",
+      "done": "構える味方が倒れた…（失敗）",
+      "showIf": {
+       "see": "units",
+       "where": {
+        "side": "ally",
+        "npc": true
+       },
+       "min": 1
+      }
+     },
+     {
+      "id": "allDown",
+      "when": [
+       "afterDamage"
+      ],
+      "if": {
+       "all": [
+        {
+         "see": "died",
+         "where": {
+          "side": "ally"
+         }
+        },
+        {
+         "see": "units",
+         "where": {
+          "side": "ally",
+          "npc": false
+         },
+         "eq": 0
+        }
+       ]
+      },
+      "then": "lose",
+      "text": "味方が全員倒れる",
+      "done": "味方が全員倒れた…（敗北）"
+     },
+     {
+      "id": "killAll",
+      "when": [
+       "afterDamage"
+      ],
+      "if": {
+       "all": [
+        {
+         "see": "died",
+         "where": {
+          "side": "enemy"
+         }
+        },
+        {
+         "see": "units",
+         "where": {
+          "side": "enemy"
+         },
+         "eq": 0
+        }
+       ]
+      },
+      "then": "win",
+      "text": "敵を全員倒す",
+      "done": "敵を全員倒した！（勝利）"
+     }
+    ],
+    "short": "ドライヤー２",
+    "desc": "教えること: 味方が構えている魔法に、自分の魔法を重ねるとシナジーが起きる。敵ではなく、関係なさそうなマスに撃った一手で勝てる。正解: 自分が (1,2) へ動き、上を向いて (1,1) に火 → 発動で構える味方の風が火に当たり、右へ3マス燃え広がって森ごと敵が燃える。敵（山を盛る魔法: 2マス先を真ん中に十字5マス、一度で山）は毎ターンの終わりに左へ1マス進む。ターン2までは森の中。ターン3に森から出ると、真ん中の2マス先に構える味方が来るので予告して撃ち、構える味方は倒れてそのマスも山になり、失敗。"
+   },
+   "texts": {
+    "name": "ドライヤー２",
+    "goal": "シナジーの起点になろう！",
+    "hint": {
+     "simul": "",
+     "single": ""
+    },
+    "win": "",
+    "lose": "",
+    "scenes": {
+     "start": [
+      {
+       "who": "",
+       "text": "（ここに文章）",
+       "mode": "both"
+      },
+      {
+       "who": "",
+       "text": "仲間の風が来るマスに火を構えて、右下の「発動」を押そう【仮】",
+       "mode": "simul"
+      },
+      {
+       "who": "",
+       "text": "仲間の風が来るマスに、火を撃とう【仮】",
+       "mode": "single"
+      }
+     ],
+     "win": [
+      {
+       "who": "",
+       "text": "（ここに文章）",
+       "mode": "both"
+      }
+     ],
+     "lose": [
+      {
+       "who": "",
+       "text": "（ここに文章）",
+       "mode": "both"
+      }
+     ],
+     "retry": [
+      {
+       "who": "",
+       "text": "（ここに文章）",
+       "mode": "both"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "key": "tmwelfu72vxj",
+   "def": {
+    "id": "tmwelfu72vxj",
+    "name": "水・流しそうめん",
+    "tutorial": true,
+    "rows": [
+     ".....",
+     ".....",
+     ".....",
+     ".....",
+     "...M.",
+     "..MMM"
+    ],
+    "allies": [
+     [
+      "water",
+      1,
+      5,
+      {
+       "facing": "up"
+      }
+     ]
+    ],
+    "enemies": [
+     [
+      "bite",
+      0,
+      0,
+      {
+       "aim": "target",
+       "avoid": "wall",
+       "cross": "none",
+       "stand": "rush"
+      },
+      "right"
+     ]
+    ],
+    "villages": [
+     [
+      4,
+      0
+     ]
+    ],
+    "mission": "defense",
+    "talk": {
+     "before": [
+      {
+       "who": "charB",
+       "side": "left",
+       "text": "大変！向こうにある村が襲われちゃうよ！"
+      },
+      {
+       "who": "charB",
+       "side": "left",
+       "text": "私の水魔法じゃ、あんなに遠くの敵まで届かない、、"
+      },
+      {
+       "who": "charB",
+       "side": "left",
+       "text": "ん？こんなところに、山、、？"
+      },
+      {
+       "who": "charB",
+       "side": "left",
+       "text": "そうだ！こういう時は、自然とのシナジーを生かせって、おじいちゃんがいってた気がする！"
+      }
+     ],
+     "after": []
+    },
+    "template": "defense",
+    "conditions": [
+     {
+      "id": "npcDown",
+      "when": [
+       "afterDamage"
+      ],
+      "if": {
+       "see": "died",
+       "where": {
+        "side": "ally",
+        "npc": true
+       }
+      },
+      "then": "lose",
+      "text": "構える味方が倒れる",
+      "done": "構える味方が倒れた…（失敗）",
+      "showIf": {
+       "see": "units",
+       "where": {
+        "side": "ally",
+        "npc": true
+       },
+       "min": 1
+      }
+     },
+     {
+      "id": "allDown",
+      "when": [
+       "afterDamage"
+      ],
+      "if": {
+       "all": [
+        {
+         "see": "died",
+         "where": {
+          "side": "ally"
+         }
+        },
+        {
+         "see": "units",
+         "where": {
+          "side": "ally",
+          "npc": false
+         },
+         "eq": 0
+        }
+       ]
+      },
+      "then": "lose",
+      "text": "味方が全員倒れる",
+      "done": "味方が全員倒れた…（敗北）"
+     },
+     {
+      "id": "villageLost",
+      "when": [
+       "afterDamage"
+      ],
+      "if": {
+       "see": "counter",
+       "name": "lostVillages",
+       "min": 1
+      },
+      "then": "lose",
+      "text": "村が1つ壊れる",
+      "done": "村が壊された…（敗北）"
+     },
+     {
+      "id": "hold",
+      "when": [
+       "turnEnd"
+      ],
+      "if": {
+       "all": [
+        {
+         "see": "turn",
+         "min": 3
+        },
+        {
+         "see": "units",
+         "where": {
+          "kind": "village"
+         },
+         "min": 1
+        }
+       ]
+      },
+      "then": "win",
+      "text": "ターン3の終わりまで村を守る",
+      "done": "ターン{turn}を守り切った。村は無事！（勝利）"
+     },
+     {
+      "id": "seal",
+      "when": [
+       "always"
+      ],
+      "if": {
+       "all": [
+        {
+         "see": "units",
+         "where": {
+          "kind": "village"
+         },
+         "min": 1
+        },
+        {
+         "see": "units",
+         "where": {
+          "side": "enemy",
+          "not": {
+           "stand": "rush"
+          }
+         },
+         "eq": 0
+        },
+        {
+         "see": "path",
+         "from": [
+          {
+           "units": {
+            "side": "enemy"
+           }
+          },
+          "spawn"
+         ],
+         "to": {
+          "nextTo": {
+           "kind": "village"
+          }
+         },
+         "walk": "rush",
+         "people": "ignore",
+         "is": "closed"
+        }
+       ]
+      },
+      "then": "canClear",
+      "text": "村への道をふさいだら、その場でクリアにできる",
+      "done": "村への道をふさいだ！（勝利）",
+      "showIf": {
+       "any": [
+        {
+         "see": "units",
+         "where": {
+          "side": "enemy",
+          "stand": "rush"
+         },
+         "min": 1
+        },
+        {
+         "see": "spawn",
+         "where": {
+          "stand": "rush"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "id": "killAll",
+      "when": [
+       "afterDamage"
+      ],
+      "if": {
+       "all": [
+        {
+         "see": "died",
+         "where": {
+          "side": "enemy"
+         }
+        },
+        {
+         "see": "units",
+         "where": {
+          "side": "enemy"
+         },
+         "eq": 0
+        }
+       ]
+      },
+      "then": "win",
+      "text": "敵を全員倒す",
+      "done": "敵を全員倒した！（勝利）"
+     }
+    ],
+    "counters": {
+     "lostVillages": {
+      "add": {
+       "see": "died",
+       "where": {
+        "kind": "village"
+       }
+      },
+      "reset": "never"
+     }
+    },
+    "short": "流しそうめん"
+   },
+   "texts": {
+    "name": "流しそうめん",
+    "goal": "村を守ろう！",
+    "hint": {
+     "simul": "",
+     "single": ""
+    },
+    "win": "",
+    "lose": "",
+    "scenes": {
+     "start": [],
+     "win": [],
+     "lose": []
+    }
+   }
+  },
+  {
+   "key": "tmwelfyqp5ub",
+   "def": {
+    "id": "tmwelfyqp5ub",
+    "name": "③ 3人でつなぐ",
+    "tutorial": 3,
+    "rows": [
+     "..........",
+     "..........",
+     "..........",
+     "..........",
+     "..........",
+     "..........",
+     ".........."
+    ],
+    "allies": [
+     [
+      "mount",
+      1,
+      3,
+      {
+       "facing": "right",
+       "npc": true,
+       "fireAt": 1
+      }
+     ],
+     [
+      "fire",
+      2,
+      5,
+      {
+       "facing": "right"
+      }
+     ],
+     [
+      "wind",
+      0,
+      1,
+      {
+       "facing": "right"
+      }
+     ]
+    ],
+    "enemies": [
+     [
+      "smash",
+      7,
+      2,
+      {
+       "aim": "count",
+       "avoid": "wall",
+       "cross": "none",
+       "stand": "boss",
+       "hp": 20,
+       "size": 3
+      },
+      "left"
+     ]
+    ],
+    "ex": {
+     "spawn": {
+      "magic": "bite",
+      "hp": 1
+     },
+     "fireModes": true
+    },
+    "talk": {
+     "before": [
+      {
+       "who": "charA",
+       "side": "left",
+       "text": "あの敵でかーーー！！やばいよ！！"
+      },
+      {
+       "who": "cmwgjzv3o4vl",
+       "side": "right",
+       "text": "大丈夫よ、私たち全員の力を合わせればきっと勝てるわ。"
+      },
+      {
+       "who": "cmwgjzhrfjj8",
+       "side": "right",
+       "text": "３人で勝つよ！！"
+      }
+     ],
+     "after": []
+    },
+    "enemyOnly": [
+     "smash",
+     "bite"
+    ],
+    "template": "boss",
+    "conditions": [
+     {
+      "id": "anyDown",
+      "when": [
+       "afterDamage"
+      ],
+      "if": {
+       "see": "died",
+       "where": {
+        "side": "ally"
+       }
+      },
+      "then": "lose",
+      "text": "味方が1人でも倒れる（ステージの頭からやり直し）",
+      "done": "味方が倒れた…（ステージの頭からやり直し）"
+     },
+     {
+      "id": "bossDown",
+      "when": [
+       "afterDamage"
+      ],
+      "if": {
+       "all": [
+        {
+         "see": "died",
+         "where": {
+          "side": "enemy"
+         }
+        },
+        {
+         "see": "units",
+         "where": {
+          "side": "enemy",
+          "stand": "boss"
+         },
+         "eq": 0
+        }
+       ]
+      },
+      "then": "win",
+      "text": "ボスを倒す",
+      "done": "ボスを倒した！（勝利）"
+     },
+     {
+      "id": "volcano",
+      "when": [
+       "afterShot"
+      ],
+      "once": true,
+      "if": {
+       "see": "tiles",
+       "tile": "volcano",
+       "min": 1
+      },
+      "then": "mission",
+      "text": "火山を作る"
+     }
+    ],
+    "short": "3人のシナジー桜吹雪",
+    "desc": "味方 山・火・風の3人（①②の人たち）。盤面は横長（10×7）。味方は左端、敵は右から来る。ボス（3×3・HP20）は1ターンに1マス前へ進み、体の前の2列に一撃を予告する（当たった味方は倒れる）。普通の魔法はほとんど効かず、桜吹雪で倒れる。取り巻き（浮いている・HP1）は地形に関係なく風の人へまっすぐ進み、隣に来たら体当たり。ボスの後ろから2ターンごとに湧き続ける。3段: 山の魔法で十字の山 → 山に火で火山（隣と上にいる者はターン終了ごとに熱で2）→ 火山に風で桜吹雪（火山の幅から風下へ扇形。扇の中の敵を、浮いている敵も含めてまとめて倒す）。ボスを倒せば勝ち。味方が1人でも倒れたらステージの頭からやり直し。【仮組み 10/30】一斉発動（つながる）の1ターン目に、山 → 火 → 風 の順に構えると、ボスと取り巻き2体をまとめて一掃できる配置。一掃の例: 山使いが (1,3) へ1歩出て右へ（十字の真ん中 (3,3)）→ 火使いが (2,4) から上へ（十字の左の腕に火）→ 風使いが (1,2) から右へ（十字の上の腕に風）。山使いが (1,4) から右へ盛る形でも一掃できる。山使いがその場から盛ると、扇がボスまでしか届かず、取り巻きが残る。手は tests/ex3_search.js で数える"
+   },
+   "texts": {
+    "name": "3人のシナジー桜吹雪",
+    "goal": "３人の魔法を合わせて、ボスを倒そう！",
+    "hint": {
+     "simul": "",
+     "single": ""
+    },
+    "win": "",
+    "lose": "",
+    "missions": {
+     "volcano": "火山を作る"
+    },
+    "scenes": {
+     "start": [
+      {
+       "who": "",
+       "text": "（ここに文章）",
+       "mode": "both"
+      },
+      {
+       "who": "",
+       "text": "山の魔法で十字の山を作ろう。敵のいない所でいい【仮】",
+       "mode": "both"
+      }
+     ],
+     "hint:noMountain": [
+      {
+       "who": "",
+       "text": "（ここに文章）",
+       "mode": "both"
+      },
+      {
+       "who": "",
+       "text": "まずは山の魔法で、どこかに大きな山を作ってみよう【仮】",
+       "mode": "both"
+      }
+     ],
+     "mission": [
+      {
+       "who": "",
+       "text": "（ここに文章）",
+       "mode": "both"
+      }
+     ],
+     "hint:noSakura": [
+      {
+       "who": "",
+       "text": "（ここに文章）",
+       "mode": "both"
+      },
+      {
+       "who": "",
+       "text": "火山に、風を当てたら…？【仮】",
+       "mode": "both"
+      }
+     ],
+     "finisher:桜吹雪": [
+      {
+       "who": "",
+       "text": "（ここに文章）",
+       "mode": "both"
+      }
+     ],
+     "retry": [
+      {
+       "who": "",
+       "text": "（ここに文章）",
+       "mode": "both"
+      },
+      {
+       "who": "",
+       "text": "倒れても大丈夫。もう一度、頭から【仮】",
+       "mode": "both"
+      }
+     ],
+     "win": [
+      {
+       "who": "",
+       "text": "（ここに文章）",
+       "mode": "both"
+      }
+     ],
+     "lose": []
+    }
+   }
+  }
+ ]
+}

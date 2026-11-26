@@ -1341,7 +1341,8 @@
         else if (t === 'empty') { setTile(s, x, y, 'smallfire'); ctx.phrases.push('小さな炎がついた'); }
         else if (t === 'smallfire' && B.grow.enabled) { setTile(s, x, y, 'fire'); ctx.phrases.push('【育つ】小さな炎が炎に育った'); ctx.grows.push({ origin: [x, y], tile: 'fire', cells: [[x, y]], tiles: ['fire'], wave: [0], blocked: [], pushed: [] }); }
         else if (t === 'deadforest') { ctx.phrases.push('【新案】死の森に火が灯った'); doHaunt(s, x, y, ctx, ev); }
-        else if (isWind(t)) { ctx.phrases.push('【新案】吹いている' + tileName(t) + 'に火が入った'); doFireWhirl(s, x, y, facing, ctx, ev); }
+        else if (isWind(t) && B.ideas.fireWhirl) { ctx.phrases.push('【新案】吹いている' + tileName(t) + 'に火が入った'); doFireWhirl(s, x, y, facing, ctx, ev); }
+        else if (isWind(t)) { setTile(s, x, y, 'smallfire'); ctx.phrases.push('小さな炎がついた'); }   // 火の渦を切ったとき（ideas.fireWhirl）: 風は空きと同じ
         else if (isPlant(t)) { setTile(s, x, y, 'fire'); ctx.phrases.push(tileName(t) + 'が燃えた'); }
         else if (t === 'mountain' && !erupted[key(x, y)]) { ctx.phrases.push('【新案】山に火が点いた'); doFunka(s, x, y, ctx, ev, erupted, facing); }
         else if (t === 'puddle') { setTile(s, x, y, 'mirage'); ctx.phrases.push('【新案】水たまりが蜃気楼になった'); }
@@ -3421,6 +3422,7 @@
     if (s.result) return out;
     (B.nextHints || []).forEach(function (h) {
       if (h.recipe && [].concat(h.recipe).indexOf(B.tornadoRecipe) < 0) return;
+      if (h.idea && !B.ideas[h.idea]) return;
       var seen = {};
       for (var y = 0; y < rowsOf(s); y++) {
         for (var x = 0; x < s.size; x++) {
