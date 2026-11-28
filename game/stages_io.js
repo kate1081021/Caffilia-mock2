@@ -37,7 +37,8 @@
     { id: 'boss', name: 'ボスを倒す（味方が1人でも倒れたら負け）' },
     { id: 'defense', name: '村を守る（決めたターンまで守るか、道をふさいだらクリア）' },
     { id: 'escort', name: 'トロッコをゴールへ' },
-    { id: 'retrieve', name: '宝を持って帰り口へ' }
+    { id: 'retrieve', name: '宝を持って帰り口へ' },
+    { id: 'reach', name: 'ゴールへ行く（敵は倒さなくてもいい）' }
   ];
   // 前の形の上書き（守るターン数・道をふさぐの入切）。今はステージの条件（conditions）が持つので、読むときに条件へ読み替えて捨てる（rules.js の readLegacy）
   var OV_TURNS = 'mission.defense.turns', OV_SEAL = 'mission.defense.sealWin';
@@ -104,6 +105,7 @@
     else if (m.treasure) def.treasure = cell(m.treasure);
     if (s.spawn) def.spawn = clone(s.spawn);
     if (s.ex) def.ex = clone(s.ex);
+    if (s.quiet && s.quiet.length) def.quiet = s.quiet.slice();   // 画面に出さない文字（オーナー 11/28）
     if (s.talk) def.talk = clone(s.talk);   // 会話（まえげき・あとげき）
     if (s.enemyOnlyMagics && s.enemyOnlyMagics.length) def.enemyOnly = s.enemyOnlyMagics.slice();
     var ov = R.splitOverrides(s.overrides).rest;   // 前の形の守るターン数などは、条件に入っている
@@ -174,6 +176,7 @@
     }
     var locked = Object.keys(d.overrides || {}).filter(function (p) { return STAGE_OVERRIDES.indexOf(p) < 0; });
     if (locked.length) return 'ステージごとに変えられるのは、守るターン数と敵の歩数だけ（魔法の効き方は、どのステージでも同じ。' + locked.join('・') + ' は変えられない）';
+    if (d.quiet !== undefined && !(Array.isArray(d.quiet) && d.quiet.length <= 30 && d.quiet.every(function (q) { return typeof q === 'string' && /^[A-Za-z]{1,20}$/.test(q); }))) return '画面に出さない文字（quiet）が正しくない';
     if (d.talk !== undefined) { var badTalk = checkTalk(d.talk); if (badTalk) return badTalk; }
     if (d.template !== undefined && !R.TEMPLATE_INFO[d.template]) return '知らない勝ち方のひな形（template）がある';
     if (d.conditions !== undefined || d.counters !== undefined) {
@@ -389,12 +392,13 @@
     { id: 'boss', name: 'ボス' },
     { id: 'defense', name: '防衛' },
     { id: 'escort', name: '護衛' },
-    { id: 'retrieve', name: '奪取' }
+    { id: 'retrieve', name: '奪取' },
+    { id: 'reach', name: '到達' }
   ];
   function winKind(def) {
     if (!def) return '';
     var t = Array.isArray(def.conditions) && def.template ? def.template : (def.ex ? 'boss' : def.mission);   // 前の形は、ボスの決まりとお題の名前から
-    if (t === 'boss' || t === 'defense' || t === 'escort' || t === 'retrieve') return t;
+    if (t === 'boss' || t === 'defense' || t === 'escort' || t === 'retrieve' || t === 'reach') return t;
     return 'battle';
   }
   function winLabel(R, def) { var k = winKind(def), w = WIN_KINDS.filter(function (x) { return x.id === k; })[0]; return w ? w.name : ''; }

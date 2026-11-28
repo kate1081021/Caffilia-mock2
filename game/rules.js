@@ -315,6 +315,7 @@
   function unitConf(u) {
     var c = u.side === 'ally' ? B.ally : u.side === 'enemy' ? B.enemy : { hp: B.mission[u.kind].hp, power: 0, move: 0 };
     if (u.hpBase) c = { hp: u.hpBase, power: c.power, move: c.move };   // 展示ステージ③: シナリオで決めたHP（ボスは大きく、取り巻きは1）
+    if (u.pace === 'one') c = { hp: c.hp, power: c.power, move: 1 };     // 歩み「1マス」
     return c;
   }
   function makeUnit(s, side, magic, x, y, facing) {
@@ -355,8 +356,31 @@
     //   突進 ＝ 人は無視して一番近い村へ走る（1ターンに enemy.rushMove マス）。魔法は撃たない。走り終えて村の隣なら体当たりで村を壊す（チュートリアル②）
     //   ボス ＝ 大きい体。1ターンに1マス、向いている方（味方の側）へ進み、体の前の数列に一撃を予告する。ふさがれていたら進まない（展示ステージ③）
     //   浮く ＝ 地形に関係なく、風の人へまっすぐ進む（1ターンに stage3.minionMove マス。ユニットのいるマスには入らない）。風の人の隣に来たら体当たりを予告する（展示ステージ③）
-    stand: { move: '動いて撃つ', still: '動かない', march: '1マスずつ進む', rush: '突進（村へ走る）', boss: 'ボス（前へ進み、一撃）', float: '浮く（風の人へまっすぐ）' }
+    stand: { move: '動いて撃つ', still: '動かない', march: '1マスずつ進む', rush: '突進（村へ走る）', boss: 'ボス（前へ進み、一撃）', float: '浮く（風の人へまっすぐ）' },
+    // 気づく範囲（オーナー 11/28「自分の半径数マスから近づいたときのみ動くようにすれば、あまりずれない」）:
+    //   「動いて撃つ」敵は、自分から縦横の歩数でこのマス数以内に味方がいるときだけ動く。外にいるときは、その場で今の向きに撃つ（吐き続ける）
+    wake: { off: 'いつも', r2: '半径2', r3: '半径3', r4: '半径4', r5: '半径5', r6: '半径6' },
+    // 歩み: 1ターンに動けるマス数（ふつうは enemy.move）
+    pace: { normal: 'ふつう', one: '1マス' }
   };
+  function wakeRange(u) { var m = /^r(\d+)$/.exec(u.wake || ''); return m ? Number(m[1]) : 0; }
+  // 気づく範囲の中に味方がいるか（範囲を持たない敵は、いつも気づいている）
+  function awake(s, e) {
+    var r = wakeRange(e);
+    if (!r) return true;
+    return alliesOf(s).some(function (a) {
+      return !hidden(s, a, e) && bodyCells(e).some(function (c) { return Math.abs(c[0] - a.x) + Math.abs(c[1] - a.y) <= r; });
+    });
+  }
+  // 気づく範囲のマス（画面の色に使う）
+  function wakeCells(s, e) {
+    var r = wakeRange(e), out = [];
+    if (!r) return out;
+    for (var y = 0; y < rowsOf(s); y++) for (var x = 0; x < s.size; x++) {
+      if (bodyCells(e).some(function (c) { return Math.abs(c[0] - x) + Math.abs(c[1] - y) <= r; })) out.push([x, y]);
+    }
+    return out;
+  }
   var PERSONA_FIELDS = Object.keys(PERSONA);
   // 「危ない所も避ける」敵が避けるマス
   var DANGER = { fire: true, smallfire: true, mud: true, lava: true, firewhirl: true };
@@ -570,7 +594,8 @@
     defense:    { name: '村を守る', mission: 'defense' },
     escort:     { name: 'トロッコをゴールへ', mission: 'escort' },
     retrieve:   { name: '宝を持って帰り口へ', mission: 'retrieve' },
-    boss:       { name: 'ボスを倒す', mission: 'annihilate' }
+    boss:       { name: 'ボスを倒す', mission: 'annihilate' },
+    reach:      { name: 'ゴールへ行く', mission: 'annihilate' }   // オーナー 11/28「ゴールへは、敵を倒さなくてもいい」
   };
   var TEMPLATES = Object.keys(TEMPLATE_INFO);
   function clampTurns(n) { n = Math.round(Number(n) || DEFAULT_TURNS); return Math.max(1, Math.min(30, n)); }
@@ -619,6 +644,11 @@
           text: 'トロッコが壊れる', done: 'トロッコが壊された…（敗北）' },
         { id: 'wagonGoal', when: ['afterDamage'], 'if': { see: 'unitIn', where: { kind: 'wagon' }, cells: 'goal' }, then: 'win',
           text: 'トロッコがゴールに入る', done: 'トロッコがゴールに着いた！（勝利）' }];
+    } else if (name === 'reach') {
+      // 動かせる味方がゴールのマスに着いたら勝ち（自分で移動を終えたとき・風で運ばれたとき）。敵を倒しても勝ちにはならない
+      out.conditions = [npcDown, allDown,
+        { id: 'reachGoal', when: ['allyMoved', 'afterDamage'], 'if': { see: 'unitIn', where: { side: 'ally', npc: false }, cells: 'goal' }, then: 'win',
+          text: 'ゴールに着く', done: 'ゴールに着いた！（勝利）' }];
     } else if (name === 'retrieve') {
       out.conditions = [npcDown, allDown,
         // 自分で移動を終えたときに加えて、風で運ばれて帰り口に入っても勝ち（オーナー 11/13）
@@ -2538,7 +2568,9 @@
     var allyIds = [], allyDmg = 0, targetIds = [];
     var isTarget = {};
     missionTargets(s).forEach(function (t) { isTarget[t.id] = true; });
-    if (laterEv.some(function (e) { return e.type === 'damage' && e.side === 'enemy'; })) harm = true;
+    // ターン終了で敵がダメージを受ける手は選ばない。ただし火傷のダメージは、どの手でも受けるので数えない
+    //   （前は数えていたので、火傷を負った敵はどの手も選べず、その場で止まっていた。11/28）
+    if (laterEv.some(function (e) { return e.type === 'damage' && e.side === 'enemy' && e.src !== 'burnStatus'; })) harm = true;
     ctx.order.forEach(function (id) {
       var t = findUnit(s, id), h = ctx.hits[id];
       if (!t || h.amount <= 0) return;
@@ -2607,6 +2639,8 @@
       return { to: fr.to, dir: fdir, dist: fr.path.length, kind: 'float', noIntent: !fr.adjacent };
     }
     if (!alliesOf(s).length) return null;
+    // 気づく範囲の外: 動かず、その場で今の向きに撃つ（吐き続ける。オーナー 11/28「吐き続ける」）
+    if (!awake(s, e)) return { to: [e.x, e.y], dir: e.facing, dist: 0, kind: 'idle' };
     var allies = alliesOf(s).filter(function (a) { return !hidden(s, a, e); });
     if (!allies.length) return { to: [e.x, e.y], dir: e.facing, dist: 0, kind: 'lost' };
     var info = noMove ? { order: [[e.x, e.y]], dist: (function () { var d = {}; d[key(e.x, e.y)] = 0; return d; })() } : reachInfo(s, e);   // noMove: 今の位置だけ
@@ -3181,7 +3215,14 @@
       }
       return cells;
     }
-    var gone = sweep('smallfire', 'empty');
+    //   小さな炎は、つけた側の次の手番が来るまで燃える（オーナー 11/28「案Aでいい」）。
+    //   このターンに敵がつけた小さな炎（s.enemyFire）は、ここでは消えず、味方の手番のあいだ残る（敵の次の発動の前に消える。endTurn）
+    var keepFire = {};
+    (s.enemyFire || []).forEach(function (c) { keepFire[key(c[0], c[1])] = true; });
+    var gone = [];
+    for (var gy = 0; gy < rowsOf(s); gy++) {
+      for (var gx = 0; gx < s.size; gx++) if (getTile(s, gx, gy) === 'smallfire' && !keepFire[key(gx, gy)]) { setTile(s, gx, gy, 'empty'); gone.push([gx, gy]); }
+    }
     if (gone.length) ev.push({ type: 'smallfireOut', cells: gone, text: '小さな炎が消えた（' + gone.length + 'マス）' });
     var fallen = sweep('petals', 'empty');
     if (fallen.length) ev.push({ type: 'smallfireOut', cells: fallen, text: '【新案】花びらが散った（' + fallen.length + 'マス）' });
@@ -3224,6 +3265,16 @@
       step();
     }
 
+    // 2b. 敵が前のターンにつけた小さな炎は、敵の次の手番（いまの発動の前）に消える（オーナー 11/28「案Aでいい」。timePasses）
+    if (!s.result && s.enemyFire && s.enemyFire.length) {
+      var oldFire = s.enemyFire.filter(function (c) { return getTile(s, c[0], c[1]) === 'smallfire'; });
+      oldFire.forEach(function (c) { setTile(s, c[0], c[1], 'empty'); });
+      if (oldFire.length) ev.push({ type: 'smallfireOut', cells: oldFire, text: '敵の小さな炎が消えた（' + oldFire.length + 'マス）' });
+      step();
+    }
+    s.enemyFire = [];
+    var smallBefore = s.tiles.map(function (t) { return t === 'smallfire'; });
+
     // 3. 敵の魔法の発動
     if (!s.result && s.enemyActs && enemiesOf(s).some(function (e) { return e.intent; })) {
       ev.push({ type: 'phase', text: '── 敵の魔法の発動 ──' });
@@ -3235,6 +3286,8 @@
       ev.push({ type: 'phase', text: '── 敵の移動と魔法 ──' });
       marchPhase(s, ev, step);
     }
+    // 敵の手番でついた小さな炎を覚える（ターン終了では消えず、味方の手番のあいだ残る）
+    s.tiles.forEach(function (t, i) { if (t === 'smallfire' && !smallBefore[i]) s.enemyFire.push([i % s.size, Math.floor(i / s.size)]); });
 
     // 3c. 護衛: トロッコがゴールへ1マス進む
     if (!s.result) wagonPhase(s, ev, step);
@@ -3735,6 +3788,7 @@
     s.result = null;
     s.resultText = null;
     s.fireAge = {};
+    s.enemyFire = [];
     if (s.fireLife) s.fireLife = {};
     delete s.misses;
     delete s.exCount; delete s.exHints;   // 展示ステージ③: ヒントの数え
@@ -4177,6 +4231,7 @@
     if (p.spawn) s.spawn = clone(p.spawn);
     if (L.ex) s.ex = L.ex;            // 展示ステージ③（取り巻きの湧き・ヒント・画面の見せ方）。ボスの勝ち負けとミッションは条件
     if (p.tutorial) s.stage = p.id;   // やり直し（retryStage）とヒント（stageHint）に使う
+    if (p.quiet) s.quiet = p.quiet.slice();   // 画面に出さない文字（オーナー 11/28。画面だけが使う。ui.js の QUIET）
     if (p.talk) s.talk = clone(p.talk);   // 会話（まえげき・あとげき）。ルールは使わない。エディットの盤面が持ち歩くだけ（遊び始めるときに外す）
     s.mission = newMission(p.mission || 'annihilate');
     putConditions(s, L);
@@ -4245,7 +4300,7 @@
     BALANCE: B,
     TILE_INFO: TILE_INFO, TILES: TILES, MAGIC_INFO: MAGIC_INFO, MAGICS: MAGICS, CH: CH,   // CH: シナリオの rows の1文字 → 地形（エディットのステージの書き出し stages_io.js が使う）
     DIRS: DIRS, DIR_ORDER: DIR_ORDER, PRESETS: PRESETS,
-    hidden: hidden, PERSONA: PERSONA, canEnter: canEnter, enemyOnlyMagics: enemyOnlyMagics, allyMagics: allyMagics,
+    hidden: hidden, PERSONA: PERSONA, wakeRange: wakeRange, wakeCells: wakeCells, awake: awake, canEnter: canEnter, enemyOnlyMagics: enemyOnlyMagics, allyMagics: allyMagics,
     clone: clone, inBounds: inBounds, getTile: getTile, setTile: setTile, isPassable: isPassable,
     unitAt: unitAt, findUnit: findUnit, alliesOf: alliesOf, enemiesOf: enemiesOf,
     unitLabel: unitLabel, tileName: tileName, magicName: magicName,

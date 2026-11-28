@@ -30,6 +30,7 @@
       <button id="btnEdit" type="button">エディット <kbd>E</kbd></button>
       <button id="btnHowto" type="button">遊び方</button>
       <!-- 開発モード: 途中の見せ方（魔法の姿・変わる瞬間）の数値を動かすパネル（オーナー 11/16。試作） -->
+      <button id="btnQuiet" type="button" title="このステージで画面に出さない文字を選ぶ（ステージと一緒に残る）">文字</button>
       <button id="btnMidTune" type="button" title="魔法の姿が進み、マスが変わる瞬間の見せ方の数値を動かす">途中の見せ方</button>
       <!-- プレイ集（オーナー 11/10）: 開発モードでクリアしたら出る。押すと、この攻略をプレイ集に保存する（ui.js） -->
       <button id="btnSavePlay" type="button" class="save-play" hidden>★ この攻略を保存する</button>
@@ -119,8 +120,8 @@
           <label class="toggle check-only" title="ふつうは敵が動く。確かめたいときだけ、敵が動かない版を作れる（ステージと一緒に保存される）"><input id="enemyStill" type="checkbox"> 確認用: 敵を動かさない</label>
         </div>
         <div class="edit-group row">
-          <label>盤面 横 <input id="boardW" type="number" min="1" max="12" step="1" value="6"></label>
-          <label>× 縦 <input id="boardH" type="number" min="1" max="12" step="1" value="6"></label>
+          <label>盤面 横 <input id="boardW" type="number" min="1" max="24" step="1" value="6"></label>
+          <label>× 縦 <input id="boardH" type="number" min="1" max="24" step="1" value="6"></label>
           <button id="btnResize" type="button">変更</button>
           <button id="btnClearTiles" type="button">地形を全部空きに</button>
         </div>

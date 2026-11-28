@@ -144,7 +144,7 @@
     'txTalkBefore', 'txTalkAfter', 'btnTalkBefore', 'btnTalkAfter', 'btnTalkForget', 'talkChars',
     'missionBar', 'missionTools', 'stageHint', 'cellInfo',
     'orderPanel', 'btnHowto', 'howto', 'howtoTitle', 'howtoList', 'howtoClose',
-    'btnSavePlay', 'rpCard', 'rpBar', 'rpStop', 'rpSpeed', 'rpNow', 'btnMidTune'].forEach(function (id) { el[id] = $(id); });
+    'btnSavePlay', 'rpCard', 'rpBar', 'rpStop', 'rpSpeed', 'rpNow', 'btnMidTune', 'btnQuiet'].forEach(function (id) { el[id] = $(id); });
 
   function esc(t) {
     return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; });
@@ -219,6 +219,7 @@
   }
 
   function showBanner(text, sub) {
+    if (!app.editMode && quietOf().indexOf('finisher') >= 0) { el.banner.classList.remove('show'); return; }   // 決め手の名前を出さないステージ（あとで出すに戻しても、遅れて出ない）
     el.banner.innerHTML = (sub ? '<span class="banner-sub">' + esc(sub) + '</span>' : '') + '<span class="banner-main">' + esc(text) + '</span>';
     el.banner.classList.toggle('combo', !!sub);
     el.banner.classList.remove('show');
@@ -774,6 +775,40 @@
   });
   if (el.btnMidTune) el.btnMidTune.addEventListener('click', function () { midTune(); el.btnMidTune.blur(); });
 
+  // 開発モードの「文字」（オーナー 11/28）: このステージで画面に出さない文字（QUIET）を、遊びながら1つずつ入/切する。
+  //   遊んでいる盤面と、作っているステージ（テストプレイなら app.draft）の両方に入れるので、エディットに戻っても・保存しても残る
+  var quietEl = null;
+  function quietPanel() {
+    if (!quietEl) { quietEl = document.createElement('div'); quietEl.id = 'quiet-tune'; quietEl.className = 'tune-pop'; document.body.appendChild(quietEl); }
+    var q = quietOf();
+    quietEl.innerHTML = '<div class="tt-head"><b>出さない文字</b><small>このステージだけ。遊ぶ画面で隠す（エディットでは全部出る）</small></div>' +
+      QUIET.map(function (p) { return '<label class="tt-row"><span>' + esc(p[1]) + '</span><input type="checkbox" data-q="' + p[0] + '"' + (q.indexOf(p[0]) >= 0 ? ' checked' : '') + '></label>'; }).join('') +
+      '<div class="tt-btns"><button type="button" data-q-all="1">ぜんぶ隠す</button><button type="button" data-q-none="1">ぜんぶ出す</button><button type="button" class="primary" data-q-close="1">閉じる</button></div>';
+    quietEl.hidden = false;
+  }
+  function setQuiet(list) {
+    var put = function (s) { if (!s) return; if (list.length) s.quiet = list.slice(); else delete s.quiet; };
+    app.state = R.clone(app.state); put(app.state);
+    if (app.draft && app.draft.state && (app.editMode || testing())) { put(app.draft.state); if (!app.editMode) keepDraft(); }
+    render();
+    if (quietEl && !quietEl.hidden) quietPanel();
+  }
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (!quietEl || !quietEl.contains(t) || !t.hasAttribute('data-q')) return;
+    var k = t.getAttribute('data-q'), q = quietOf().filter(function (x) { return x !== k; });
+    if (t.checked) q.push(k);
+    setQuiet(QUIET.map(function (p) { return p[0]; }).filter(function (x) { return q.indexOf(x) >= 0; }));
+  });
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('#quiet-tune button');
+    if (!b) return;
+    if (b.hasAttribute('data-q-close')) quietEl.hidden = true;
+    else if (b.hasAttribute('data-q-all')) setQuiet(QUIET.map(function (p) { return p[0]; }));
+    else if (b.hasAttribute('data-q-none')) setQuiet([]);
+  });
+  if (el.btnQuiet) el.btnQuiet.addEventListener('click', function () { if (quietEl && !quietEl.hidden) quietEl.hidden = true; else quietPanel(); el.btnQuiet.blur(); });
+
   // ---------------------------------------------------------------
   // 選択と行動
   // ---------------------------------------------------------------
@@ -1262,8 +1297,31 @@
     h.classList.toggle('view-flat', !depth);
   }
 
+  // 画面に出さない文字（オーナー 11/28「文字がなくても伝わるステージにしたい」）: ステージの quiet に並べたものを、遊ぶ画面で隠す（エディットでは全部出す）。
+  //   どれを残すかは遊んで決めるので、開発モードの「文字」で1つずつ入/切できる（ステージと一緒に残る）。隠し方は style.css の html.q-○○
+  var QUIET = [
+    ['howto', '遊び方のボタン'],
+    ['goal', '盤面の上の一言・ミッション'],
+    ['cellInfo', '押したマスの情報'],
+    ['retryHint', 'やり直したあとのヒント'],
+    ['tileLabel', '自然の字（森・炎 など）'],
+    ['unitText', '駒の字と HP の数（HP は棒に）'],
+    ['marks', '予告・ゴールなどの印の字'],
+    ['stanceTag', '構えの札（①風→）'],
+    ['damage', 'ダメージの数字'],
+    ['finisher', '決め手の名前（火×風！）'],
+    ['side', '右上（味方・発動の順番・敵）'],
+    ['symbols', 'ボタンを記号だけに']
+  ];
+  function quietOf(s) { return ((s || app.state) && (s || app.state).quiet) || []; }
+  function applyQuiet() {
+    var q = app.editMode ? [] : quietOf(), h = document.documentElement;
+    QUIET.forEach(function (p) { h.classList.toggle('q-' + p[0], q.indexOf(p[0]) >= 0); });
+  }
+
   function render(animate) {
     applyView();
+    applyQuiet();
     renderMission();
     renderStatus();
     renderBoard(!!animate);
@@ -1274,6 +1332,57 @@
     renderSavePlay();   // プレイ集: クリアしたら「この攻略を保存する」
     fitBoard();
     fitDepth();
+    applyCam();
+  }
+
+  // 画面が追う（オーナー 11/28「縦２０は欲しい」）: 縦が camera.rows 段より長い盤面は、その段数だけを今の大きさのマスで出し、
+  //   風の人（選んでいる味方。いなければ動かせる最初の味方）に合わせて上下に送る。盤面の上でホイールを回すと手で送れる（動いた味方が変わると戻る）。
+  //   盤面はまるごと描いたまま、ずらして（--cam-y）枠（.board-wrap.cam）で切る。マスの場所を測る見せ方（数字・光）は、ずらした後の場所を測るのでそのまま
+  function camRows() { return Math.min(R.rowsOf(app.state), B.camera.rows); }
+  function camFocusRow() {
+    var st = app.state, u = app.sel ? R.findUnit(st, app.sel) : null;
+    if (!u && app.editMode && app.editPick) u = R.findUnit(st, app.editPick);
+    if (!u) u = R.controllableOf(st)[0] || R.alliesOf(st)[0];
+    return u ? u.y : R.rowsOf(st) - 1;
+  }
+  function applyCam() {
+    var b = el.board, wrap = el.boardWrap, st = app.state;
+    var n = st.size, rows = R.rowsOf(st), vr = camRows();
+    var on = rows > vr && cellEls.length === n * rows && !!wrap.offsetParent;
+    wrap.classList.toggle('cam', on);
+    if (!on) { b.style.removeProperty('--cam-y'); wrap.style.removeProperty('height'); app.camK = 0; return; }
+    var focus = camFocusRow(), sig = (app.sel || app.editPick || '') + ':' + focus;
+    if (app.camHand !== null && app.camHand !== undefined && app.camHandSig !== sig) app.camHand = null;   // 味方が動いたら、手で送った分は戻す
+    var k = app.camHand !== null && app.camHand !== undefined ? app.camHand : focus - (vr - 1 - B.camera.below);
+    k = Math.max(0, Math.min(rows - vr, k));
+    app.camK = k;
+    var top0 = cellEls[0].el.offsetTop, topK = cellEls[k * n].el.offsetTop;
+    // 測るときは、すべらせる前の止まった形で測る（すべっている途中を測ると、枠が高くなりすぎる）
+    var prevY = b.style.getPropertyValue('--cam-y'), nextY = (top0 - topK) + 'px';
+    b.style.transition = 'none';
+    b.style.setProperty('--cam-y', nextY);
+    var last = cellEls[(k + vr - 1) * n].el;
+    var flatH = last.offsetTop - topK + last.offsetHeight + 2 * top0;   // 見せる段だけの盤面の高さ（傾ける前）
+    if (viewNow() !== 'depth') { wrap.style.height = flatH + 'px'; camSlide(prevY, nextY); return; }
+    // 奥行き: 消点は、見せる段だけの盤面だったときと同じ所に止める（枠の高さで動かないように）。そのうえで、傾けた後の最後の段の下のふちまで
+    wrap.style.setProperty('--cam-po', Math.round(flatH * 0.3) + 'px');
+    var h = last.getBoundingClientRect().bottom - wrap.getBoundingClientRect().top + top0;
+    wrap.style.height = Math.max(120, Math.round(h)) + 'px';
+    camSlide(prevY, nextY);
+  }
+  // 測り終えたら、前の場所から新しい場所へすべらせる
+  function camSlide(prevY, nextY) {
+    var b = el.board;
+    if (prevY && prevY !== nextY) { b.style.setProperty('--cam-y', prevY); void b.offsetWidth; }
+    b.style.transition = '';
+    b.style.setProperty('--cam-y', nextY);
+  }
+  function camScroll(d) {
+    if (!el.boardWrap.classList.contains('cam')) return false;
+    app.camHand = Math.max(0, Math.min(R.rowsOf(app.state) - camRows(), (app.camK || 0) + d));
+    app.camHandSig = (app.sel || app.editPick || '') + ':' + camFocusRow();
+    applyCam();
+    return true;
   }
 
   // 奥行きの見た目: 傾けると盤面の縦が縮むので、盤面の場所の横幅と画面の下に収まるまで大きくする（style.css の --fit）。
@@ -1291,7 +1400,9 @@
     var r = b.getBoundingClientRect(), area = el.boardWrap.parentNode.getBoundingClientRect();
     // 5×5 より小さい盤面は、5×5 の盤面だったときと同じだけ大きくする（マスの大きさを 5×5 と同じに。オーナー 11/15）
     var n = app.state.size, rows = R.rowsOf(app.state), vw = r.width * Math.max(n, 5) / n, vh = r.height * Math.max(rows, 5) / rows;
-    var availH = window.innerHeight - r.top - 16, s = area.width / vw;
+    var vr = camRows(), top = r.top;
+    if (rows > vr) { vh = r.height * vr / rows; top = el.boardWrap.getBoundingClientRect().top; }   // 画面が追う盤面: 見せる段だけで収める
+    var availH = window.innerHeight - top - 16, s = area.width / vw;
     if (availH > 200) s = Math.min(s, availH / vh);   // 縦に並ぶ狭い画面では、横だけで決める
     b.style.setProperty('--fit', Math.max(0.5, s * 0.98).toFixed(3));
   }
@@ -1305,7 +1416,11 @@
     app.aboveH = above;
     document.documentElement.style.setProperty('--above', above + 'px');
   }
-  window.addEventListener('resize', function () { app.aboveH = null; fitBoard(); fitDepth(); });
+  window.addEventListener('resize', function () { app.aboveH = null; fitBoard(); fitDepth(); applyCam(); });
+  el.boardWrap.addEventListener('wheel', function (e) {
+    if (!e.deltaY || !camScroll(e.deltaY > 0 ? 1 : -1)) return;
+    e.preventDefault();
+  }, { passive: false });
 
   // 盤面の上の枠: このステージで何をすればいいかの一言（ステージの文 texts.goal）と、ミッションだけを出す。
   //   お題の名前・勝ち方・残りの数は出さない（オーナー 11/15「お題を消したい。敵残り一体もいらない」）
@@ -1484,7 +1599,8 @@
     if (u.stand === 'boss') return '動き: ボス（1ターンに1マス前へ進み、体の前の' + B.stage3.bossReach + '列に一撃を予告する。ふさがれていたら進まない。普通の魔法はほとんど効かない）';
     if (u.stand === 'float') return '動き: 浮く（地形に関係なく、風の人へまっすぐ1ターンに' + B.stage3.minionMove + 'マス。隣に来たら体当たりを予告する）';
     if (u.stand === 'march') return '動き: ' + R.PERSONA.stand.march + '（敵の番に、向いている方へ1マス進み、構える味方が魔法の真ん中に来たらそのまま撃つ。移動と魔法はセット）';
-    return '狙い: ' + R.PERSONA.aim[u.aim] + '／避ける: ' + R.PERSONA.avoid[u.avoid] + '／越える: ' + R.PERSONA.cross[u.cross];
+    return '狙い: ' + R.PERSONA.aim[u.aim] + '／避ける: ' + R.PERSONA.avoid[u.avoid] + '／越える: ' + R.PERSONA.cross[u.cross] +
+      (R.wakeRange(u) ? '／気づく: ' + R.PERSONA.wake[u.wake] + '（外にいる間は、その場で前に撃つ）' : '') + (u.pace === 'one' ? '／歩み: 1マス' : '');
   }
 
   function unitHtml(u, st, view) {
@@ -1522,7 +1638,8 @@
     if (img) cls.push('has-img');
     var h = '<div class="' + cls.join(' ') + '" data-id="' + u.id + '" style="--rot:' + DIR_ROT[facing] + 'deg' + (u.size > 1 ? ';--sz:' + u.size : '') + '">' +
       '<span class="u-shadow"></span>' + (u.npc ? '<span class="u-nomove" title="構える味方は動かせない"></span>' : '') + (img ? '<img class="u-img" src="' + img + '" alt="">' : '') +
-      '<span class="facing"></span><span class="u-name">' + name + '</span><span class="u-hp">HP' + u.hp + '</span>';
+      '<span class="facing"></span><span class="u-name">' + name + '</span><span class="u-hp">HP' + u.hp + '</span>' +
+      '<span class="u-bar" style="--hpf:' + Math.max(0, Math.min(1, u.hp / (u.maxHp || u.hp || 1))).toFixed(3) + '"></span>';   // 字を出さないステージの HP（html.q-unitText のときだけ見える）
     if (u.side === 'enemy') {
       if (u.stand !== 'rush') h += '<span class="u-magic">' + esc(R.magicName(u.magic)) + '</span>';   // 突進の敵は魔法を撃たない
       h += '<span class="u-persona" title="' + esc(personaText(u)) + '">' + esc(personaMark(u)) + '</span>';
@@ -1627,6 +1744,7 @@
     var n = st.size, rows = R.rowsOf(st);   // 横 n・縦 rows（チュートリアル②は 5×8）
     el.board.style.setProperty('--n', n);
     el.board.style.setProperty('--rows', rows);
+    el.board.style.setProperty('--vrows', Math.min(rows, B.camera.rows));   // 画面が追う盤面: マスの大きさは見せる段数で決める（applyCam）
     // 盤面に立てる絵の高さ（設定。オーナー 11/13）: 元の高さ（style.css）に対する倍率。盤面の大きさごとに変えられる
     if (CS) {
       var ps = CS.pieceSize(curSettings, n, rows);
@@ -1893,12 +2011,19 @@
 
     var unitByCell = {};
     st.units.forEach(function (x) { unitByCell[key(x.x, x.y)] = x; });
+    // 敵の気づく範囲（オーナー 11/28）: 範囲の中に入ると、その敵は動き出す。うすい色で出す（文字は出さない）
+    var wakeAt = memo('wake', [st], function () {
+      var o = {};
+      R.enemiesOf(st).forEach(function (e) { R.wakeCells(st, e).forEach(function (c) { o[key(c[0], c[1])] = true; }); });
+      return o;
+    });
 
     for (var y = 0; y < rows; y++) {
       for (var x = 0; x < n; x++) {
         var k = key(x, y);
         var tile = R.getTile(st, x, y);
         var cls = ['cell', 't-' + tile];
+        if (wakeAt[k]) cls.push('wake');
         if (reach[k] !== undefined) cls.push('reach');
         if (moveFrom[k]) cls.push('move-from');
         if (app.info && app.info[0] === x && app.info[1] === y && !app.editMode) cls.push('info-at');
@@ -2238,7 +2363,7 @@
       }
     } else {
       h += '<div class="u-card-grid">' + Object.keys(R.PERSONA).map(function (f) {
-        var label = { aim: '狙い', avoid: '避ける', cross: '越える', stand: '動き' }[f] || f;
+        var label = { aim: '狙い', avoid: '避ける', cross: '越える', stand: '動き', wake: '気づく', pace: '歩み' }[f] || f;
         return '<span class="lbl">' + label + '</span><select data-id="' + id + '" data-field="' + f + '">' + Object.keys(R.PERSONA[f]).map(function (v) {
           return '<option value="' + v + '"' + (u[f] === v ? ' selected' : '') + '>' + esc(R.PERSONA[f][v]) + '</option>';
         }).join('') + '</select>';
@@ -2277,7 +2402,7 @@
     if (win === 'boss' && !R.enemiesOf(st).some(function (e) { return e.stand === 'boss'; })) lack.push('動きが「ボス」の敵がいない（どれか1体を倒しただけで勝ちになる）');
     if (win === 'defense' && !R.objectsOf(st, 'village').length) lack.push('村がない');
     if (win === 'escort' && !R.objectsOf(st, 'wagon').length) lack.push('トロッコがない');
-    if (win === 'escort' && !(mi.goal || []).length) lack.push('ゴールがない');
+    if ((win === 'escort' || win === 'reach') && !(mi.goal || []).length) lack.push('ゴールがない');
     if (win === 'retrieve' && !mi.treasure) lack.push('宝がない');
     if (win === 'retrieve' && !(mi.exit || []).length) lack.push('帰り口がない');
     if (!R.controllableOf(st).length) lack.push('動かせる味方がいない');

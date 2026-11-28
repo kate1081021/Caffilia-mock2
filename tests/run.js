@@ -1501,8 +1501,54 @@ test('風で押された敵は、押された先から同じ向きで撃つ', fu
   eq(pos(st, e.id), [3, 2]);
   eq(R.forecast(st).enemies[0].cells, [[3, 3]], '予告の形も一緒に動く');
   var r = R.endTurn(st);
-  eq([tile(r.state, 3, 3), tile(r.state, 2, 3)], ['empty', 'empty'], '小さな炎はターン終了で消える');
+  // 敵がつけた小さな炎は、味方の手番のあいだ残る（オーナー 11/28「案Aでいい」）
+  eq([tile(r.state, 3, 3), tile(r.state, 2, 3)], ['smallfire', 'empty'], '敵の小さな炎はターン終了では消えない');
   eq(casts(r.events, e.id)[0].from, [3, 2]);
+});
+test('小さな炎は、つけた側の次の手番が来るまで燃える（オーナー 11/28「案Aでいい」）', function () {
+  var s = empty(6, true);
+  var e = R.addEnemy(s, 'fire', 2, 0);
+  R.findUnit(s, e.id).stand = 'still';
+  intend(s, e, 'down');                                   // (2,1) に吐く
+  var f = R.addAlly(s, 'fire', 5, 5);
+  var st = R.act(s, f.id, { dir: 'up' }).state;           // 味方の火: (5,4) に小さな炎
+  eq(tile(st, 5, 4), 'smallfire');
+  var r = R.endTurn(st);
+  eq(tile(r.state, 5, 4), 'empty', '味方の火は、そのターンの終わりに消える');
+  eq(tile(r.state, 2, 1), 'smallfire', '敵の火は、味方の手番のあいだ残る');
+  intend(r.state, e, 'right');                            // 次は (3,0) に吐く
+  var r2 = R.endTurn(r.state);
+  eq(tile(r2.state, 2, 1), 'empty', '敵の火は、敵の次の発動の前に消える');
+  eq(tile(r2.state, 3, 0), 'smallfire', '新しく吐いた火は残る');
+});
+test('気づく範囲: 範囲の外ではその場で前に撃ち、中に入ると動く（歩み1マス。オーナー 11/28）', function () {
+  var s = empty(9, true);
+  var e = R.addEnemy(s, 'fire', 4, 1, 'down');
+  var u = R.findUnit(s, e.id); u.wake = 'r3'; u.pace = 'one'; u.aim = 'near'; u.hpBase = 20;
+  var w = R.addAlly(s, 'wind', 4, 8);
+  var st = R.startBattle(s).state;
+  eq(pos(st, e.id), [4, 1]);
+  ok(R.findUnit(st, e.id).intent, '外にいても前に撃つ予告をする');
+  var r = R.endTurn(st);
+  eq(pos(r.state, e.id), [4, 1], '範囲の外では動かない');
+  eq(tile(r.state, 4, 2), 'smallfire', '前に吐いた火が残る');
+  var near = R.act(r.state, w.id, { to: [4, 6], dir: 'up' }).state;   // (4,1) から歩数5 → まだ外
+  var r2 = R.endTurn(near);
+  eq(pos(r2.state, e.id), [4, 1]);
+  var nearer = R.act(r2.state, w.id, { to: [4, 4], dir: 'left' }).state; // 歩数3 → 中（風は横へ）
+  var r3 = R.endTurn(nearer);
+  eq(pos(r3.state, e.id), [4, 2], '中に入ると1マス近づく（吐いた火の上に乗る）');
+  eq(R.findUnit(r3.state, e.id).facing, 'down');
+});
+test('吐いた火に風を撃つと、ドライヤーで上に立つ敵が燃える（敵の火も使える）', function () {
+  var s = empty(9, true);
+  var e = R.addEnemy(s, 'fire', 4, 2, 'down');
+  var u = R.findUnit(s, e.id); u.stand = 'still'; u.hpBase = 20; u.hp = u.maxHp = 20;
+  R.setTile(s, 4, 2, 'smallfire');
+  var w = R.addAlly(s, 'wind', 4, 4);
+  var st = R.act(s, w.id, { dir: 'up' }).state;   // (4,3) を吹き抜け、(4,2) の火に当たる
+  eq(R.findUnit(st, e.id).hp, 20 - 5, '弱い炎 5');
+  ok(R.findUnit(st, e.id).burn > 0, '火傷');
 });
 test('倒れた敵の予告は発動しない', function () {
   var s = empty(6, true);
@@ -3391,6 +3437,48 @@ test('途中の見せ方を記しても、盤面の結果は変わらない（�
   var last = {};
   r.events.forEach(function (e) { (e.trace || []).forEach(function (m) { m.cells.forEach(function (c) { last[c.x + ',' + c.y] = c.to; }); }); });
   Object.keys(last).forEach(function (k) { var p = k.split(','); eq(last[k], tile(r.state, +p[0], +p[1]), k + ' の最後の瞬間の自然が、結果の盤面と同じ'); });
+});
+
+// ---------------------------------------------------------------
+console.log('\n■ 火を吹くドラゴン（stages/火を吹くドラゴン.json。.claude/IMPROVE_ドラゴン.md）');
+function dragonStage() {
+  var SIO = require('../game/stages_io.js');
+  var f = SIO.fromFiles(R, JSON.parse(require('fs').readFileSync(__dirname + '/../stages/火を吹くドラゴン.json', 'utf8')));
+  return R.startBattle(SIO.build(R, f.items[0].def).state).state;
+}
+function dragonTurns(s, moves) {
+  var w = R.alliesOf(s)[0].id;
+  moves.forEach(function (m) {
+    if (s.result) return;
+    var r = R.act(s, w, { to: m[0], dir: m[1], shoot: m[2] });
+    if (!r.ok) throw new Error('動けない: ' + r.error);
+    s = r.state;
+    if (!s.result) s = R.endTurn(s).state;
+  });
+  return s;
+}
+test('ドラゴン: 吐いた火に風を撃ち続けると（ドライヤー）、3回で倒れる', function () {
+  var s = dragonTurns(dragonStage(), [
+    [[4, 17], 'up', false], [[4, 15], 'up', false], [[4, 13], 'up', false],   // 気づく範囲の外では、ドラゴンは動かずに前へ吐き続ける
+    [[4, 12], 'up'], [[4, 12], 'up'], [[4, 13], 'up']]);                       // 吐いた火の上に乗るドラゴンへ、2マス先から吹き返す
+  eq(R.enemiesOf(s).length, 0, 'ドラゴンが倒れた');
+  ok(!s.result, '倒しただけでは勝ちにならない（ゴールへ行く）');
+});
+test('ドラゴン: 倒さずに脇を抜けても、ゴールに着けば勝ち', function () {
+  var path = [[[2, 19], 'up', false], [[0, 19], 'up', false]];
+  for (var y = 17; y >= 1; y -= 2) path.push([[0, y], 'up', false]);
+  path.push([[0, 0], 'up', false]);
+  var s = dragonTurns(dragonStage(), path);
+  eq(s.result, 'win');
+  eq(R.enemiesOf(s).length, 1, 'ドラゴンは残っている');
+});
+test('ドラゴン: 風を直接当てても 1 しか減らない', function () {
+  var s = dragonStage(), d = R.enemiesOf(s)[0];
+  var w = R.alliesOf(s)[0];
+  R.findUnit(s, w.id).x = 4; R.findUnit(s, w.id).y = 11; R.findUnit(s, d.id).facing = 'up';   // 火は (4,10) の上ではなく、ドラゴンの後ろ
+  R.setTile(s, 4, 10, 'empty');
+  var r = R.act(s, w.id, { dir: 'up' });
+  eq(R.findUnit(r.state, d.id).hp, 20 - 1);
 });
 
 // ---------------------------------------------------------------

@@ -161,6 +161,11 @@ button.active kbd, button.primary kbd { background: transparent; color: #f3f3f3;
 
 /* ---------- 盤面 ---------- */
 .board-wrap { position: relative; }
+/* 画面が追う盤面（ui.js の applyCam）: 見せる段だけを枠で切り、盤面をずらす */
+.board-wrap.cam { overflow: hidden; }
+html.view-depth .board-wrap.cam { perspective-origin: 50% var(--cam-po, 30%); }
+html:not(.view-depth) .board-wrap.cam .board { transform: translateY(var(--cam-y, 0px)); }
+.board-wrap.cam .board { transition: transform .3s ease; }
 .board {
   --n: 6;       /* 横のマス数 */
   --rows: 6;    /* 縦のマス数（チュートリアル②の 5×8 など。ふだんは --n と同じ） */
@@ -170,7 +175,7 @@ button.active kbd, button.primary kbd { background: transparent; color: #f3f3f3;
   gap: 3px;
   padding: 6px;
   /* 5×5 より小さい盤面（1マスまで。オーナー 11/15）は、マスの大きさを 5×5 のときと同じにする（最後の項。5×5 の1マス × 横のマス数） */
-  width: min(92vw, calc(600px * var(--n) / var(--rows)), calc((100vh - var(--above, 230px)) * var(--n) / var(--rows)), calc(min(92vw / 5, 120px, (100vh - var(--above, 230px)) / 5) * var(--n)));
+  width: min(92vw, calc(600px * var(--n) / var(--vrows, var(--rows))), calc((100vh - var(--above, 230px)) * var(--n) / var(--vrows, var(--rows))), calc(min(92vw / 5, 120px, (100vh - var(--above, 230px)) / 5) * var(--n)));
   min-width: min(300px, calc(60px * var(--n)));
   aspect-ratio: var(--n) / var(--rows);
   background: var(--board-frame);
@@ -291,6 +296,8 @@ button.active kbd, button.primary kbd { background: transparent; color: #f3f3f3;
 @keyframes vortex { 0% { opacity: 0; transform: translate(-50%, -50%) rotate(0deg) scale(.6); } 20% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -50%) rotate(300deg) scale(1); } }
 .t-mud       { background: radial-gradient(circle at 50% 50%, #806240, var(--t-mud) 70%); }
 
+/* 敵の気づく範囲（オーナー 11/28）: 入ると、その敵が動き出す。うすい赤 */
+.cell.wake { box-shadow: inset 0 0 0 200px rgba(239, 68, 68, .16); }
 /* 移動できるマス */
 .cell.reach::after {
   content: "";
@@ -1169,7 +1176,7 @@ body.at-home #btnTitle { display: none !important; }
 /* 盤面が横に並ぶ広さ（981px〜）では、横の欄（380px）と余白の分を引いた幅に収める（③ 12×7 が 1024px の画面で左にはみ出していた。10/29）
  *   6×6 などは今までと同じ大きさ（高さの決まりの方が小さい） */
 @media (min-width: 981px) {
-  .board { width: min(calc(100vw - 440px), calc(600px * var(--n) / var(--rows)), calc((100vh - var(--above, 230px)) * var(--n) / var(--rows)), calc(min((100vw - 440px) / 5, 120px, (100vh - var(--above, 230px)) / 5) * var(--n))); }
+  .board { width: min(calc(100vw - 440px), calc(600px * var(--n) / var(--vrows, var(--rows))), calc((100vh - var(--above, 230px)) * var(--n) / var(--vrows, var(--rows))), calc(min((100vw - 440px) / 5, 120px, (100vh - var(--above, 230px)) / 5) * var(--n))); }
 }
 
 /* ---------------------------------------------------------------
@@ -1185,7 +1192,7 @@ html:not(.view-depth) .u-img { display: none; }
 
 html.view-depth .board-wrap { perspective: var(--persp); perspective-origin: 50% 30%; }
 /* 奥の辺（上）を今の場所にとめて傾ける。傾けると縦が縮むので、盤面の場所と画面の下に収まるまで大きくする（--fit。ui.js の fitDepth） */
-html.view-depth .board { transform: scale(var(--fit, 1)) rotateX(var(--tilt)); transform-origin: 50% 0; transform-style: preserve-3d; }
+html.view-depth .board { transform: scale(var(--fit, 1)) rotateX(var(--tilt)) translateY(var(--cam-y, 0px)); transform-origin: 50% 0; transform-style: preserve-3d; }
 html.view-depth .cell {
   transform-style: preserve-3d;
   transform: translateZ(calc(var(--lv, 0) * var(--lvh) * 100cqi / var(--n)));
@@ -1536,3 +1543,42 @@ html.replaying .so-line.e-l { border-left-width: 5px; }
 #mid-tune .tt-row select { grid-column: 2 / -1; }
 #mid-tune .tt-btns { display: flex; justify-content: space-between; gap: 8px; margin-top: 10px; }
 #mid-tune .tt-row input[type="checkbox"] { justify-self: start; width: 18px; height: 18px; }
+
+/* ---------------------------------------------------------------
+ * 画面に出さない文字（オーナー 11/28。ui.js の QUIET・applyQuiet）: ステージの quiet にあるものを、遊ぶ画面で隠す。
+ *   文字の代わりに形と色で見せる（HP は棒、予告は紫の形、ゴールは色）
+ * --------------------------------------------------------------- */
+#quiet-tune { position: fixed; top: 64px; right: 16px; z-index: 950; width: min(340px, calc(100vw - 32px)); max-height: calc(100vh - 80px); overflow: auto;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, .4); padding: 12px 14px; cursor: default; }
+#quiet-tune[hidden] { display: none; }
+#quiet-tune .tt-head { display: flex; flex-direction: column; margin-bottom: 8px; }
+#quiet-tune .tt-head small { color: var(--muted); }
+#quiet-tune .tt-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 6px 0; font-size: 13px; }
+#quiet-tune .tt-row input { width: 18px; height: 18px; }
+#quiet-tune .tt-btns { display: flex; justify-content: space-between; gap: 8px; margin-top: 10px; }
+
+.unit .u-bar { display: none; }
+html.q-unitText .unit .u-name, html.q-unitText .unit .u-hp, html.q-unitText .unit .u-magic, html.q-unitText .unit .u-persona,
+html.q-unitText .unit .u-burn, html.q-unitText .unit .u-warn, html.q-unitText .unit .u-dmg { display: none !important; }
+html.q-unitText .unit .u-bar {
+  display: block; position: absolute; left: 12%; right: 12%; bottom: 4%; height: 7%; min-height: 4px; border-radius: 99px;
+  background: linear-gradient(90deg, #22c55e calc(var(--hpf) * 100%), rgba(0, 0, 0, .35) 0); box-shadow: 0 0 0 1px rgba(255, 255, 255, .7); z-index: 3;
+}
+html.q-unitText.view-depth .unit .u-bar { transform: translateZ(4px); }
+html.q-unitText .unit.enemy .u-bar { background: linear-gradient(90deg, #ef4444 calc(var(--hpf) * 100%), rgba(0, 0, 0, .35) 0); }
+html.q-howto #btnHowto { display: none !important; }
+html.q-goal #missionBar { display: none !important; }
+html.q-cellInfo .board-top { display: none !important; }
+html.q-retryHint #stageHint { display: none !important; }
+html.q-tileLabel .tile-label { display: none !important; }
+html.q-marks .b-fc .enemy, html.q-marks .m-mark, html.q-marks .b-fc .spread, html.q-marks .b-fc .burnout, html.q-marks .ghost { font-size: 0 !important; }
+html.q-marks .m-mark, html.q-marks .b-change { display: none !important; }
+html.q-stanceTag .so-tags, html.q-stanceTag .b-fc .ally { display: none !important; }
+html.q-damage .popup { display: none !important; }
+html.q-side #playPanel { display: none !important; }
+html.q-symbols #btnTitle, html.q-symbols #btnUndo, html.q-symbols #btnShoot, html.q-symbols #btnWait, html.q-symbols #btnGo { font-size: 0 !important; }
+html.q-symbols #btnTitle::before { content: "⌂"; font-size: 20px; }
+html.q-symbols #btnUndo::before { content: "↶"; font-size: 20px; }
+html.q-symbols #btnShoot::before { content: "◎"; font-size: 20px; }
+html.q-symbols #btnWait::before { content: "‖"; font-size: 20px; }
+html.q-symbols #btnGo::before { content: "▶"; font-size: 24px; }
