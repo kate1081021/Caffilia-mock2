@@ -104,7 +104,7 @@ test('燃え広がりが山・火山に届かない（炎に風を当てられ�
   }
   eq(bad, []);
 });
-test('はじめの場所から外の終わりまで歩いて行ける（炎の上も通れる）', function () {
+test('はじめの場所から入口まで歩いて行ける（炎の上も通れる）', function () {
   var s = W0.s, seen = {}, q = [W0.start], k = function (c) { return c[0] + ',' + c[1]; };
   seen[k(W0.start)] = true;
   while (q.length) {
@@ -114,7 +114,8 @@ test('はじめの場所から外の終わりまで歩いて行ける（炎の�
       if (!seen[k(n)] && walkable(s, n[0], n[1])) { seen[k(n)] = true; q.push(n); }
     });
   }
-  ok(W0.goal.length && W0.goal.every(function (g) { return seen[k(g)]; }));
+  var ends = W0.goal.concat(W0.doors.map(function (d) { return [d.x, d.y]; }));
+  ok(ends.length && ends.every(function (g) { return seen[k(g)]; }));
 });
 test('区間ごとの中身: 区間1 は炎なし・スライム、区間2 は炎のそばに番のスライム、区間3 はスライムの群れ', function () {
   var s = W0.s, fire = function (x0, x1) { var n = 0; for (var y = 0; y < W0.h; y++) for (var x = x0; x <= x1; x++) if (R.getTile(s, x, y) === 'fire') n++; return n; };
@@ -210,12 +211,79 @@ test('番をするスライムは、仲間に呼ばれても持ち場を離れ�
   run(W, S, 4, {});
   ok(slimeAt(W, 23, 4) && slimeAt(W, 24, 4), '番はそのまま');
 });
-test('外の終わりに着くと止まる', function () {
+test('入口に入ろうとすると、そこへは進まずに入口の印が立ち、止まる', function () {
   var S = S0(), W = AW.build(S);
   place(W, 57, 7, 'right');
   R.enemiesOf(W.s).forEach(function (e) { e.adv.guard = true; });
   run(W, S, 0.05, { dir: 'right' });
-  ok(W.done);
+  ok(W.enter, '印'); eq(W.enter.ch, '1'); eq(W.enter.door.stage, 'tut:tmwglv3ntkh8'); eq(W.enter.key, 'kazan:1');
+  eq([AW.lead(W).x, AW.lead(W).y], [57, 7], '入口の前のまま');
+  var t = W.t; run(W, S, 1, {}); eq(W.t, t, '止まっている');
+});
+
+console.log('\n■ 地図の一覧・入口・仲間');
+// 試しの地図（テストの中だけ。一覧に足して、終わったら外す）
+var T1 = { id: 'tA', name: '試しA', party: ['wind'], rows: ['@...1', '....2'], doors: { '1': { stage: 'tut:tut1', after: { map: 'tB', at: '3' } }, '2': { to: { map: 'tB', at: 'start' } } } };
+var T2 = { id: 'tB', name: '試しB', party: ['wind', 'fire'], rows: ['@..3.', '.....'], doors: { '3': { stage: 'all:どこか' } } };
+function withMaps(fn) { AM.MAPS.push(T1, T2); try { fn(); } finally { AM.MAPS.splice(AM.MAPS.indexOf(T1), 2); } }
+test('地図の入口: 区画のステージは tut: か all:、行き先の地図はある、行の長さがそろう', function () {
+  AM.MAPS.forEach(function (m) {
+    var w = m.rows[0].length;
+    ok(m.rows.every(function (r) { return r.length === w; }), m.id + ' の行の長さ');
+    Object.keys(m.doors || {}).forEach(function (ch) {
+      var d = m.doors[ch];
+      ok(m.rows.join('').indexOf(ch) >= 0, m.id + ' に入口 ' + ch + ' がある');
+      if (d.stage) ok(/^(tut|all):.+/.test(d.stage), m.id + ':' + ch + ' のステージ');
+      [d.after, d.to].forEach(function (a) { if (a && a !== 'end') ok(AM.find(a.map), m.id + ':' + ch + ' の行き先 ' + a.map); });
+    });
+  });
+});
+test('区画へ行く前に控え、クリアして戻ると after の地図の入口のそばへ（HP・クリアした入口・数えを持っていく）', function () {
+  withMaps(function () {
+    var S = S0(), W = AW.build(S, AM.find('tA'));
+    AW.lead(W).hp = 4; W.kills = 2;
+    place(W, 3, 0, 'right');
+    run(W, S, 0.05, { dir: 'right' });
+    ok(W.enter && W.enter.ch === '1');
+    var trip = JSON.parse(JSON.stringify({ world: AW.save(W), ch: W.enter.ch }));
+    var W2 = AW.back(S, trip, 'clear');
+    eq(W2.mapId, 'tB'); ok(W2.cleared['tA:1']); eq(W2.kills, 2);
+    var u = AW.lead(W2); eq(Math.abs(u.x - 3) + Math.abs(u.y - 0), 1, '入口3 のそば'); eq(u.hp, 4);
+    eq(W2.party.map(function (p) { return p.magic; }), ['wind', 'fire'], 'この地図の仲間');
+  });
+});
+test('やめて戻ると、同じ地図の入口の前から続き（倒したスライムはそのまま）。クリアで after: end ならここまで', function () {
+  var S = S0(), W = AW.build(S);
+  place(W, 7, 5, 'right'); run(W, S, 0.05, { shoot: true }); eq(W.kills, 1);
+  place(W, 57, 7, 'right'); R.enemiesOf(W.s).forEach(function (e) { e.adv.guard = true; });
+  run(W, S, 0.5, { dir: 'right' });
+  ok(W.enter);
+  var trip = JSON.parse(JSON.stringify({ world: AW.save(W), ch: '1' }));
+  var W2 = AW.back(S, trip, 'leave');
+  eq(W2.mapId, 'kazan'); eq([AW.lead(W2).x, AW.lead(W2).y], [57, 7]); eq(W2.kills, 1); ok(!slimeAt(W2, 9, 5) && !slimeAt(W2, 10, 5)); ok(!W2.done && !W2.enter);
+  var W3 = AW.back(S, trip, 'clear');
+  ok(W3.done, 'after: end ならここまで'); ok(W3.cleared['kazan:1']);
+});
+test('区画を通らない出口（to）は、travel でほかの地図のはじめへ', function () {
+  withMaps(function () {
+    var S = S0(), W = AW.build(S, AM.find('tA'));
+    place(W, 4, 0, 'down');
+    run(W, S, 0.05, { dir: 'down' });
+    ok(W.enter && W.enter.door.to);
+    var W2 = AW.travel(W, S, W.enter.door.to);
+    eq(W2.mapId, 'tB'); eq([AW.lead(W2).x, AW.lead(W2).y], [0, 0]);
+  });
+});
+test('仲間を切り替えると、同じ場所・同じ向きで次の魔法の仲間が出て、HP はそれぞれ', function () {
+  withMaps(function () {
+    var S = S0(), W = AW.build(S, AM.find('tB'));
+    var u = AW.lead(W); u.hp = 3; u.facing = 'down';
+    ok(AW.switchMember(W, S, 1));
+    var v = AW.lead(W); eq(v.magic, 'fire'); eq([v.x, v.y, v.facing], [0, 0, 'down']); eq(v.hp, S.player.hp);
+    eq(R.alliesOf(W.s).length, 1, '地図の上には1人だけ');
+    AW.switchMember(W, S, 1); eq(AW.lead(W).magic, 'wind'); eq(AW.lead(W).hp, 3);
+    var W1 = AW.build(S); ok(!AW.switchMember(W1, S, 1), '1人なら切り替えない');
+  });
 });
 
 console.log('\n■ 外の設定');

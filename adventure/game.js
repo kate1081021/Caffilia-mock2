@@ -4,6 +4,8 @@
  *   プレビューは出さない。撃って、起きたことを見て分かる（区画＝パズルとの違い）。
  *   連鎖は1つずつ見せる: 風が1マスずつ吹き抜け、炎に当たると、そこから燃え広がりが1マスずつ走る。
  *   マスの見た目は、波が届くまで前の地形のまま描く（ルールの状態はもう先にある）。
+ *   入口（地図の 1〜9）に入ると、今の外を控えて区画のページ（index.html?stage=…&back=adventure.html）へ行く。
+ *   区画でクリアするか、やめると、adventure.html?result=clear／leave で戻ってくる（オーナー 12/04）。
  */
 (function () {
   'use strict';
@@ -17,7 +19,26 @@
   }
   function saveS() { try { localStorage.setItem(AS.STORE_KEY, JSON.stringify(AS.diff(S))); } catch (e) { /* 覚えられなくても遊べる */ } }
   var S = loadS();
-  var W = AW.build(S);
+
+  // ---- どの地図から始めるか（オーナー 12/04: 外は区画のステージ同士をつなぐ地図）
+  //   区画から戻ってきた（?result=clear か leave）: 区画へ行く前に控えた外（TRIP_KEY）の続きから。クリアなら入口の after へ
+  //   #map=<id>: その地図のはじめから（地図を作って試すとき）。どちらでもなければ、一覧の最初の地図から
+  var TRIP_KEY = 'caffilia.adventure.trip.v1';
+  var MAPS = window.ADV_MAP;
+  function firstWorld() {
+    var q = null, trip = null;
+    try { q = new URLSearchParams(location.search || '').get('result'); } catch (e) { q = null; }
+    try { trip = JSON.parse(localStorage.getItem(TRIP_KEY) || 'null'); } catch (e) { trip = null; }
+    if (q) {
+      try { localStorage.removeItem(TRIP_KEY); history.replaceState(null, '', location.pathname + location.hash); } catch (e) { /* そのままでも遊べる */ }
+      var back = trip ? AW.back(S, trip, q) : null;
+      if (back) return back;
+    }
+    var m = /(?:^|[#&])map=([A-Za-z0-9_\-]+)/.exec(location.hash || '');
+    var map = (m && MAPS.find(m[1])) || MAPS.MAPS[0];
+    return AW.build(S, map);
+  }
+  var W = firstWorld();
 
   // ---- 画面
   var cv = document.getElementById('view'), g = cv.getContext('2d');
@@ -84,7 +105,7 @@
       }
       if ((e.type === 'smallfireOut' || e.type === 'burnOut') && e.cells) e.cells.forEach(function (c) { puff(c[0], c[1], 'smoke', 4); });
       if (e.type === 'fireSpread' && e.cells) e.cells.forEach(function (c) { puff(c[0], c[1], 'ember', 8); });
-      if (e.type === 'revive') { fx.push({ type: 'revive', cell: e.cells[0], t0: ft }); rp[e.id] = { x: e.cells[0][0], y: e.cells[0][1] }; }
+      if (e.type === 'revive' || e.type === 'switch') { fx.push({ type: 'revive', cell: e.cells[0], t0: ft }); rp[e.id] = { x: e.cells[0][0], y: e.cells[0][1] }; }
     });
     if (logs.length > 60) logs = logs.slice(-60);
   }
@@ -98,7 +119,7 @@
 
   // ---- 入力
   var held = [], keysDown = {}, shiftOn = false, shootHeld = false;
-  var tapDir = null, shootTap = false;   // 押してすぐ離しても、次のこまで1回は効く
+  var tapDir = null, shootTap = false, swapTap = false;   // 押してすぐ離しても、次のこまで1回は効く
   var KEYDIR = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', KeyW: 'up', KeyS: 'down', KeyA: 'left', KeyD: 'right' };
   var panelOpen = false;
   window.addEventListener('keydown', function (e) {
@@ -108,6 +129,7 @@
     var d = KEYDIR[e.code];
     if (d) { if (!keysDown[e.code]) { keysDown[e.code] = true; held.push(d); tapDir = d; } e.preventDefault(); }
     if (e.code === 'Space' || e.code === 'KeyZ' || e.code === 'KeyJ') { shootHeld = true; shootTap = true; e.preventDefault(); }
+    if ((e.code === 'Tab' || e.code === 'KeyQ') && !e.repeat) { swapTap = true; e.preventDefault(); }   // 仲間を切り替える
     if (e.key === 'Shift') shiftOn = true;
   });
   window.addEventListener('keyup', function (e) {
@@ -191,12 +213,18 @@
     });
   }
 
-  function restart() {
-    W = AW.build(S);
+  // 地図が変わった・最初から: 見せ方を空にして、地図の名前を出す
+  function setWorld(nw) {
+    W = nw;
     rp = {}; hold = {}; fx = []; parts = []; nums = []; ghosts = []; logs = []; awareWas = {};
     cam.ready = false;
+    leaving = null;
     document.getElementById('end').hidden = true;
+    banner = { text: W.map.name || W.mapId, t0: ft };
   }
+  // 最初から: 今の地図のはじめから（仲間・倒した数も最初から）
+  function restart() { setWorld(AW.build(S, W.map)); }
+  var banner = { text: W.map.name || W.mapId, t0: 0 }, leaving = null;
   document.getElementById('again').addEventListener('click', restart);
 
   // ---- 描く
@@ -291,10 +319,29 @@
       g.fillStyle = on ? 'rgba(130,220,255,' + (0.6 + 0.3 * Math.sin(ft * 4)) + ')' : 'rgba(170,160,150,0.8)';
       g.beginPath(); g.moveTo(px + c / 2, py + c * 0.25); g.lineTo(px + c * 0.62, py + c * 0.55); g.lineTo(px + c / 2, py + c * 0.78); g.lineTo(px + c * 0.38, py + c * 0.55); g.fill();
     }
+    var door = AW.doorAt(W, x, y);
+    if (door) drawDoor(door, px, py, c);
     if (W.goal.some(function (m) { return m[0] === x && m[1] === y; })) {
       g.fillStyle = '#d9c9a3'; g.fillRect(px + c * 0.28, py + c * 0.12, c * 0.06, c * 0.8);
       g.fillStyle = '#7dd3fc';
       g.beginPath(); g.moveTo(px + c * 0.34, py + c * 0.14); g.lineTo(px + c * (0.8 + 0.04 * Math.sin(ft * 5)), py + c * 0.26); g.lineTo(px + c * 0.34, py + c * 0.4); g.fill();
+    }
+  }
+  // 入口: 石の門と、中の光（区画へは青、地図へは白）。クリアした入口は金色。名前は近くに来たら出す
+  function drawDoor(d, px, py, c) {
+    var done = !!W.cleared[W.mapId + ':' + d.ch], toMap = !d.def.stage;
+    g.fillStyle = '#6f655e';
+    g.fillRect(px + c * 0.12, py + c * 0.1, c * 0.14, c * 0.85); g.fillRect(px + c * 0.74, py + c * 0.1, c * 0.14, c * 0.85);
+    g.fillRect(px + c * 0.08, py + c * 0.04, c * 0.84, c * 0.14);
+    var pulse = 0.55 + 0.25 * Math.sin(ft * 3);
+    g.fillStyle = done ? 'rgba(255,210,80,' + pulse + ')' : toMap ? 'rgba(235,240,255,' + pulse + ')' : 'rgba(120,200,255,' + pulse + ')';
+    g.fillRect(px + c * 0.26, py + c * 0.18, c * 0.48, c * 0.77);
+    var me = AW.lead(W);
+    var name = d.def.name || (d.def.to && MAPS.find(d.def.to.map) && MAPS.find(d.def.to.map).name) || '';
+    if (name && me && Math.abs(me.x - d.x) + Math.abs(me.y - d.y) <= 3) {
+      g.font = 'bold ' + Math.max(12, Math.round(c * 0.3)) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'bottom';
+      g.lineWidth = 4; g.strokeStyle = 'rgba(0,0,0,0.75)'; g.fillStyle = done ? '#ffe08a' : '#fff';
+      g.strokeText(name, px + c / 2, py - 2); g.fillText(name, px + c / 2, py - 2);
     }
   }
   function drawSlime(u, x, y, c, flash) {
@@ -328,10 +375,11 @@
     if (p.hurtT < S.player.hurtSec && Math.floor(ft * 14) % 2 === 0) return;
     var cx = x + c / 2, cy = y + c * 0.82;
     g.fillStyle = 'rgba(0,0,0,0.28)'; g.beginPath(); g.ellipse(cx, cy + c * 0.04, c * 0.26, c * 0.07, 0, 0, Math.PI * 2); g.fill();
-    g.fillStyle = '#2f5fd0';
+    var col = ROBE[u.magic] || ROBE.other;
+    g.fillStyle = col[0];
     g.beginPath(); g.moveTo(cx - c * 0.24, cy); g.lineTo(cx, cy - c * 0.52); g.lineTo(cx + c * 0.24, cy); g.fill();
     g.fillStyle = '#f2d2b6'; g.beginPath(); g.arc(cx, cy - c * 0.52, c * 0.13, 0, Math.PI * 2); g.fill();
-    g.fillStyle = '#1e3f99';
+    g.fillStyle = col[1];
     g.beginPath(); g.moveTo(cx - c * 0.2, cy - c * 0.58); g.lineTo(cx + c * 0.05, cy - c * 0.98); g.lineTo(cx + c * 0.2, cy - c * 0.58); g.fill();
     // 向き（撃つ方向）
     var D = R.DIRS[u.facing], ax = cx + D.dx * c * 0.42, ay = cy - c * 0.4 + D.dy * c * 0.42;
@@ -339,6 +387,9 @@
     g.beginPath(); g.arc(ax, ay, c * 0.09, 0, Math.PI * 1.5); g.stroke();
     g.fillStyle = '#f2d2b6'; g.beginPath(); g.arc(cx + D.dx * c * 0.1, cy - c * 0.5 + D.dy * c * 0.06, c * 0.03, 0, Math.PI * 2); g.fill();
   }
+  // 仲間の服の色（魔法ごと）: [服, 帽子]
+  var ROBE = { wind: ['#2f8fd0', '#1e5f99'], fire: ['#d0452f', '#99301e'], water: ['#2f5fd0', '#1e3f99'], earth: ['#8a6a3a', '#5e4626'],
+    grass: ['#3f9a3f', '#2a6a2a'], thunder: ['#c9a227', '#8a6d12'], ice: ['#7cc7e0', '#3f8aa3'], dark: ['#5b3f8a', '#3a275c'], other: ['#888', '#555'] };
   function heart(x, y, s, full) {
     g.fillStyle = full ? '#ef4444' : 'rgba(255,255,255,0.18)';
     g.beginPath(); g.moveTo(x, y + s * 0.3);
@@ -460,6 +511,46 @@
     g.fillStyle = '#59c25a'; g.beginPath(); g.ellipse(34, 68, 12, 9, 0, Math.PI, 0); g.fill(); g.fillRect(22, 68, 24, 2);
     g.fillStyle = '#fff'; g.font = 'bold 18px sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
     g.fillText('× ' + W.kills, 54, 64);
+    // 仲間（2人以上のとき）: 魔法の色の丸。出ている仲間は大きく
+    if (W.party.length > 1) W.party.forEach(function (p, i) {
+      var on = i === W.active, col = ROBE[p.magic] || ROBE.other, x = 34 + i * 34, y = 100;
+      g.fillStyle = col[0]; g.globalAlpha = on ? 1 : 0.55;
+      g.beginPath(); g.arc(x, y, on ? 13 : 10, 0, Math.PI * 2); g.fill(); g.globalAlpha = 1;
+      if (on) { g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke(); }
+      g.fillStyle = '#fff'; g.font = 'bold ' + (on ? 13 : 11) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(R.magicName(p.magic), x, y + 1);
+    });
+    // 地図の名前（着いたとき）
+    if (banner) {
+      var ba = ft - banner.t0, al = ba < 0.3 ? ba / 0.3 : ba > 2 ? 1 - (ba - 2) / 0.6 : 1;
+      if (ba > 2.6) banner = null;
+      else {
+        g.globalAlpha = Math.max(0, al);
+        g.fillStyle = 'rgba(0,0,0,0.45)'; g.fillRect(0, vh * 0.16, vw, 54);
+        g.fillStyle = '#fff'; g.font = 'bold 26px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(banner.text, vw / 2, vh * 0.16 + 27);
+        g.globalAlpha = 1;
+      }
+    }
+    // 入口へ: 暗くなってから区画へ
+    if (leaving) {
+      g.fillStyle = 'rgba(10,8,7,' + Math.min(1, (ft - leaving.t0) / 0.5) + ')'; g.fillRect(0, 0, vw, vh);
+      if (leaving.name) { g.fillStyle = '#fff'; g.font = 'bold 24px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(leaving.name, vw / 2, vh / 2); }
+    }
+  }
+
+  // 入口に入った（W.enter）: 区画のステージなら、今の外を控えて区画のページへ。ほかの地図へなら、その地図へ
+  function goThrough() {
+    var en = W.enter;
+    if (!en || leaving) return;
+    var d = en.door || {};
+    if (d.stage) {
+      try { localStorage.setItem(TRIP_KEY, JSON.stringify({ world: AW.save(W), ch: en.ch })); } catch (e) { /* 控えられなくても区画へは行ける（戻ると地図のはじめから） */ }
+      leaving = { t0: ft, name: d.name || '' };
+      var url = 'index.html?stage=' + encodeURIComponent(d.stage) + '&back=adventure.html';
+      setTimeout(function () { location.href = url; }, 600);
+    } else if (d.to) setWorld(AW.travel(W, S, d.to));
+    else W.enter = null;   // 中身のない入口は、ただの地面と同じ
   }
 
   // ---- ループ
@@ -469,8 +560,9 @@
     var paused = (panelOpen && S.view.pauseInPanel) || W.done;
     if (!paused) {
       ft += dt;
-      AW.update(W, S, dt, { dir: held.length ? held[held.length - 1] : tapDir, turnOnly: shiftOn, shoot: shootHeld || shootTap });
-      tapDir = null; shootTap = false;
+      AW.update(W, S, dt, { dir: held.length ? held[held.length - 1] : tapDir, turnOnly: shiftOn, shoot: shootHeld || shootTap, swap: swapTap });
+      tapDir = null; shootTap = false; swapTap = false;
+      if (W.enter) goThrough();
     }
     W.out.forEach(ingest); W.out = [];
     draw(paused ? 0 : dt);

@@ -4,7 +4,8 @@
  *     撃つ      … Rules.act（向きを渡すだけ。ターンの「行動済み」の印は、撃つ前に外す）
  *     時間      … Rules.timeTargets / Rules.timeStep（種類ごと・マスごと。秒数は adventure/settings.js）
  *   ここで書くのは外の戦闘（リアルタイムの移動・次に撃てるまでの間・スライムの動き・倒れたら立ち直る）。
- *   撃つ人は W.party の W.active 番目。今は風の魔法使い1人だけ（あとで仲間が増えたら切り替えられるように並びで持つ）。
+ *   仲間は W.party（1人1魔法。地図の party で決まる）。地図の上に出ているのは W.active 番目の1人だけで、切り替えると同じ場所に次の仲間が出る。
+ *   入口（地図の 1〜9）に入ろうとすると W.enter が立つ。区画へ行くときは save で今の外を控え、戻ったら back で続きから（クリアなら after へ）。
  *
  *   W.s は今の盤面（ルールの状態）。ルールの関数は受け取った状態を書き換えず、新しい状態を返す。
  *   起きたことは W.out に { t, kind, events, before } で積む（画面が見せ方に使い、読んだら空にする）。
@@ -22,8 +23,10 @@
   function dist(a, b) { return Math.abs(a.x - b.x) + Math.abs(a.y - b.y); }
 
   // 地図 → 世界
-  function build(S, map) {
+  //   opts: { at: 着く所（'start'・入口の文字・[x, y]）, party: 前の地図から来た仲間（HP を引き継ぐ）, active, cleared, kills, falls }
+  function build(S, map, opts) {
     map = map || M.MAP;
+    opts = opts || {};
     var rows = map.rows, w = rows[0].length, h = rows.length;
     var B = R.BALANCE;
     B.turnMode = 'single';   // 撃ったらすぐ起きる（構えない）
@@ -34,7 +37,7 @@
     s.enemyActs = false;     // 敵の手番はない（スライムはこのファイルが動かす）
     s.conditions = [];       // 勝ち負けで止まらない
     s.counters = {};
-    var start = null, checks = [], goal = [];
+    var start = null, checks = [], goal = [], doors = [];
     var slimes = [];
     for (var y = 0; y < h; y++) {
       for (var x = 0; x < w; x++) {
@@ -44,21 +47,31 @@
         else if (ch === 'C') checks.push([x, y]);
         else if (ch === 'G') goal.push([x, y]);
         else if (ch === 'S' || ch === 's') slimes.push({ x: x, y: y, guard: ch === 's' });
+        else if (/[1-9]/.test(ch)) doors.push({ ch: ch, x: x, y: y, def: (map.doors || {})[ch] || {} });
       }
     }
     if (!start) start = [0, 0];
     var W = {
-      s: s, map: map, w: w, h: h, t: 0,
-      start: start, checks: checks, goal: goal, checkpoint: start.slice(),
-      party: [], active: 0,
+      s: s, map: map, mapId: map.id, w: w, h: h, t: 0,
+      start: start, checks: checks, goal: goal, doors: doors, checkpoint: start.slice(),
+      party: [], active: 0, unitId: null,   // 仲間（1人1魔法）。地図の上に出ているのは active の1人だけ
       pl: {},                 // 味方ごとの外の動き { moveT, shotT, hurtT }
       mob: {},                // スライムごとの外の動き { move, atk, aware, guard }
       clock: { acc: {}, age: {} },
-      out: [], kills: 0, falls: 0, done: false, S: S
+      out: [], kills: opts.kills || 0, falls: opts.falls || 0, done: false, enter: null,
+      cleared: opts.cleared || {},   // クリアした入口（'地図の id:入口の文字'）
+      S: S
     };
-    var me = R.addAlly(s, 'wind', start[0], start[1], 'right');
-    me.hp = me.maxHp = S.player.hp;
-    W.party.push(me.id);
+    var magics = map.party && map.party.length ? map.party : ['wind'];
+    W.party = magics.map(function (m) {
+      var old = (opts.party || []).filter(function (p) { return p.magic === m; })[0];
+      return { magic: m, hp: old ? Math.max(1, Math.min(old.hp, S.player.hp)) : S.player.hp, burn: 0 };
+    });
+    var keep = opts.party && opts.party[opts.active] ? magics.indexOf(opts.party[opts.active].magic) : -1;
+    W.active = keep >= 0 ? keep : 0;
+    var at = spot(W, opts.at);
+    W.checkpoint = at.slice();
+    putLead(W, S, at, 'right');
     slimes.forEach(function (c) {
       var e = R.addEnemy(s, 'water', c.x, c.y, 'left');
       e.hp = e.maxHp = S.slime.hp;
@@ -67,10 +80,47 @@
     });
     return W;
   }
+  function doorAt(W, x, y) { return W.doors.filter(function (d) { return d.x === x && d.y === y; })[0] || null; }
+  function doorKey(W, d) { return W.mapId + ':' + d.ch; }
+  // 着く所: 'start'（はじめの場所）・入口の文字（その入口のそば）・[x, y]
+  function spot(W, at) {
+    if (Array.isArray(at)) return at.slice();
+    if (at && at !== 'start') {
+      var d = W.doors.filter(function (o) { return o.ch === String(at); })[0];
+      if (d) return freeNear(W, [d.x, d.y]);
+    }
+    return W.start.slice();
+  }
+  // 操作している仲間を地図に出す
+  function putLead(W, S, at, facing) {
+    var rec = W.party[W.active];
+    var u = R.addAlly(W.s, rec.magic, at[0], at[1], facing || 'right');
+    u.maxHp = S.player.hp;
+    u.hp = Math.min(rec.hp, u.maxHp);
+    u.burn = rec.burn || 0;
+    W.unitId = u.id;
+    return u;
+  }
 
-  function lead(W) { return R.findUnit(W.s, W.party[W.active]); }
+  function lead(W) { return R.findUnit(W.s, W.unitId); }
   function pl(W, id) { return W.pl[id] || (W.pl[id] = { moveT: 99, shotT: 99, hurtT: 99 }); }
   function emit(W, kind, events, before) { if (events && events.length) W.out.push({ t: W.t, kind: kind, events: events, before: before || null }); }
+  // 出ている仲間の HP を、仲間の並びに写す
+  function syncParty(W) { var u = lead(W), rec = W.party[W.active]; if (u && rec) { rec.hp = u.hp; rec.burn = u.burn || 0; } }
+
+  // 仲間を切り替える（同じ場所・同じ向きで、次の仲間が出る）。step: +1 で次、-1 で前
+  function switchMember(W, S, step) {
+    if (W.party.length < 2) return false;
+    var u = lead(W); if (!u) return false;
+    syncParty(W);
+    var p = pl(W, u.id);
+    W.s.units = W.s.units.filter(function (o) { return o.id !== u.id; });
+    W.active = (W.active + (step || 1) + W.party.length) % W.party.length;
+    var nu = putLead(W, S, [u.x, u.y], u.facing);
+    W.pl[nu.id] = p;
+    emit(W, 'switch', [{ type: 'switch', id: nu.id, magic: nu.magic, cells: [[nu.x, nu.y]], text: R.magicName(nu.magic) + 'の仲間に交代した' }]);
+    return true;
+  }
 
   // ルールが返した新しい状態を受け取る。倒れた味方は立ち直らせる
   function take(W, r, kind, before) {
@@ -85,41 +135,41 @@
     return true;
   }
 
-  // 倒れた味方（ルールで消えた・体当たりで HP 0）は、最後に通った立ち直る場所から、HP いっぱいで
+  // 空いているマス（入口・炎・ユニットのいるマスは選ばない）で、c に近い所
   function freeNear(W, c) {
     var best = null;
     for (var r = 0; r < 6 && !best; r++) {
       for (var dy = -r; dy <= r && !best; dy++) for (var dx = -r; dx <= r && !best; dx++) {
         var x = c[0] + dx, y = c[1] + dy;
         if (Math.abs(dx) + Math.abs(dy) !== r || !R.inBounds(W.s, x, y)) continue;
-        if (R.isPassable(R.getTile(W.s, x, y)) && !HOT[R.getTile(W.s, x, y)] && !R.unitAt(W.s, x, y)) best = [x, y];
+        if (R.isPassable(R.getTile(W.s, x, y)) && !HOT[R.getTile(W.s, x, y)] && !R.unitAt(W.s, x, y) && !doorAt(W, x, y)) best = [x, y];
       }
     }
     return best || c;
   }
+  // 倒れた味方（ルールで消えた・体当たりで HP 0）は、最後に通った立ち直る場所から、仲間みんな HP いっぱいで
   function revive(W, S) {
     S = S || W.S;
-    W.party.forEach(function (id, i) {
-      var u = R.findUnit(W.s, id);
-      if (u && u.hp > 0) return;
-      var at = freeNear(W, W.checkpoint);
-      if (u) { u.x = at[0]; u.y = at[1]; u.hp = u.maxHp; u.burn = 0; }
-      else {
-        u = R.addAlly(W.s, 'wind', at[0], at[1], 'right');
-        u.hp = u.maxHp = S.player.hp;
-        W.pl[u.id] = W.pl[id];
-        W.party[i] = u.id;
-      }
-      W.falls++;
-      pl(W, u.id).hurtT = 0;
-      emit(W, 'revive', [{ type: 'revive', id: u.id, cells: [at], text: '立ち直った' }]);
-    });
+    var u = lead(W);
+    if (u && u.hp > 0) return;
+    var at = freeNear(W, W.checkpoint), facing = u ? u.facing : 'right';
+    W.party.forEach(function (p) { p.hp = S.player.hp; p.burn = 0; });
+    if (u) { u.x = at[0]; u.y = at[1]; u.hp = u.maxHp; u.burn = 0; }
+    else {
+      var old = W.pl[W.unitId];
+      u = putLead(W, S, at, facing);
+      if (old) W.pl[u.id] = old;
+    }
+    W.falls++;
+    pl(W, u.id).hurtT = 0;
+    emit(W, 'revive', [{ type: 'revive', id: u.id, cells: [at], text: '立ち直った' }]);
   }
 
   // ---- 動く・向く・撃つ（操作している味方）
   function canWalk(W, x, y) {
     return R.inBounds(W.s, x, y) && R.isPassable(R.getTile(W.s, x, y)) && !R.unitAt(W.s, x, y);
   }
+  // 入口に入ろうとしたら、そこへは進まずに W.enter を立てる（画面が区画へ行く・ほかの地図へ移る）
   function walk(W, S, dir, turnOnly) {
     var u = lead(W); if (!u) return false;
     var p = pl(W, u.id);
@@ -127,6 +177,13 @@
     if (turnOnly || p.moveT < S.player.stepSec) return false;
     var x = u.x + DIRS[dir].dx, y = u.y + DIRS[dir].dy;
     if (!canWalk(W, x, y)) return false;
+    var d = doorAt(W, x, y);
+    if (d) {
+      p.moveT = 0;
+      syncParty(W);
+      W.enter = { ch: d.ch, door: d.def, key: doorKey(W, d), from: [u.x, u.y] };
+      return false;
+    }
     var from = [u.x, u.y];
     u.x = x; u.y = y;
     p.moveT = 0;
@@ -147,6 +204,43 @@
     take(W, r, 'shot', before);
     var u2 = R.findUnit(W.s, u.id); if (u2) u2.acted = false;
     return true;
+  }
+
+  // ---- 地図から地図へ・区画へ行って戻る
+  // 区画へ行く前に、今の外をそのまま控える（区画から戻ったら、同じ外の続きから）
+  function save(W) {
+    syncParty(W);
+    return JSON.parse(JSON.stringify({ mapId: W.mapId, s: W.s, checkpoint: W.checkpoint, party: W.party, active: W.active, unitId: W.unitId,
+      cleared: W.cleared, kills: W.kills, falls: W.falls }));
+  }
+  function load(S, data) {
+    var map = M.find(data && data.mapId);
+    if (!map) return null;
+    var W = build(S, map);
+    W.s = data.s; W.checkpoint = data.checkpoint; W.party = data.party; W.active = data.active; W.unitId = data.unitId;
+    W.cleared = data.cleared || {}; W.kills = data.kills || 0; W.falls = data.falls || 0;
+    if (!lead(W)) revive(W, S);
+    return W;
+  }
+  // ほかの地図へ（仲間の HP・クリアした入口・数えは持っていく）。dest: { map, at }
+  function travel(W, S, dest) {
+    var map = dest && M.find(dest.map);
+    if (!map) return W;
+    syncParty(W);
+    return build(S, map, { at: dest.at, party: W.party, active: W.active, cleared: W.cleared, kills: W.kills, falls: W.falls });
+  }
+  // 区画から戻ってきた: trip = { world: save(W), ch: 入口の文字 }、result = 'clear'（クリアした）か、それ以外（やめて戻った）
+  //   クリア: その入口をクリアにして、after に従う（ほかの地図へ／'end' ならここまで／なしなら入口の前）。やめた: 入口の前
+  function back(S, trip, result) {
+    var W = load(S, trip && trip.world);
+    if (!W) return null;
+    var d = W.doors.filter(function (o) { return o.ch === trip.ch; })[0];
+    if (!d || result !== 'clear') return W;
+    W.cleared[doorKey(W, d)] = true;
+    var after = d.def.after;
+    if (after === 'end') { W.done = true; return W; }
+    if (after && after.map) return travel(W, S, after);
+    return W;
   }
 
   // ---- スライム
@@ -256,21 +350,23 @@
     });
   }
 
-  // 1こま進める。input: { dir: 押している向き（なければ null）, turnOnly: 向きだけ変える, shoot: 撃つを押した }
+  // 1こま進める。input: { dir: 押している向き（なければ null）, turnOnly: 向きだけ変える, shoot: 撃つを押した, swap: 仲間を切り替える }
+  //   入口に入ろうとした（W.enter）・外の終わり（W.done）のあとは止まる（画面が先へ進める）
   function update(W, S, dt, input) {
     W.S = S;
-    if (W.done) return;
+    if (W.done || W.enter) return;
     W.t += dt;
     Object.keys(W.pl).forEach(function (id) { var p = W.pl[id]; p.moveT += dt; p.shotT += dt; p.hurtT += dt; });
     input = input || {};
     if (input.dir) walk(W, S, input.dir, input.turnOnly);
     else { var u = lead(W); if (u) pl(W, u.id).moveT = Math.max(pl(W, u.id).moveT, S.player.stepSec); }   // 離したら、次に押したときすぐ歩ける
+    if (input.swap) switchMember(W, S, 1);
     if (input.shoot) shoot(W, S);
     slimes(W, S, dt);
     clock(W, S, dt);
   }
 
-  var api = { build: build, update: update, lead: lead, walk: walk, shoot: shoot, clock: clock, slimes: slimes, distField: distField, HOT: HOT };
+  var api = { build: build, update: update, lead: lead, walk: walk, shoot: shoot, switchMember: switchMember, save: save, load: load, travel: travel, back: back, syncParty: syncParty, doorAt: doorAt, clock: clock, slimes: slimes, distField: distField, HOT: HOT };
   if (NODE) module.exports = api;
   else root.ADV_WORLD = api;
 })(this);

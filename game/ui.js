@@ -41,6 +41,17 @@
   var EXHIBIT = window.CAFILIA_MODE === 'exhibit';
   var EXHIBIT_STAGES = ['tut1', 'tut2', 'ex3'];   // 初めからあるチュートリアル①②③（コードに入っているもの。展示の並びの初めの形）。今あるチュートリアルは tutIds()（足す・消すで変わる）
   var EXHIBIT_NEXT_MS = 400;                      // クリアしてから右下の「次へ」を受け付けるまでの間（勢いの連打で飛ばさないように）
+  // 外（アドベンチャー。adventure.html）の入口から来たとき（オーナー 12/04）: ?stage=tut:<id>（か all:<名前>）&back=adventure.html
+  //   そのステージだけを遊び、クリアしたら右下の「次へ」で外へ戻る（back?result=clear）。左上の「⌂ 外へ戻る」でやめて戻る（back?result=leave）。
+  //   戻り先は同じフォルダのページだけ（ほかのサイトへは飛ばない）
+  var ADV = (function () {
+    try {
+      var q = new URLSearchParams(window.location.search || ''), st = q.get('stage'), back = q.get('back') || 'adventure.html';
+      if (!/^[A-Za-z0-9_\-]+\.html$/.test(back)) back = 'adventure.html';
+      return EXHIBIT && st ? { stage: st, back: back } : null;
+    } catch (e) { return null; }
+  })();
+  function advReturn(result) { window.location.href = ADV.back + '?result=' + result; }
 
   // 展示ステージ③（s.ex）: 画面の見せ方（ミッション）
   function exOf(st) { st = st || app.state; return (st && st.ex) || null; }
@@ -511,7 +522,8 @@
     clearTimeout(exhibitAfterPlayback.timer);
     var go = function () {
       if (app.state !== st || app.busy || app.editMode || app.run !== run) return;   // 待っている間に1手戻した・ほかを読んだ
-      if (run.kind === 'start' && run.i + 1 < run.list.length) exhibitPlay('start', run.list, run.i + 1);
+      if (run.kind === 'adventure') advReturn('clear');   // 外から来た: クリアしたら外へ戻る
+      else if (run.kind === 'start' && run.i + 1 < run.list.length) exhibitPlay('start', run.list, run.i + 1);
       else exhibitScreen(run.kind === 'start' ? 'thanks' : 'clear');
     };
     var wait = function () {
@@ -3251,7 +3263,7 @@
   // 並びの i 番目から遊ぶ（見つからなくなったものは飛ばす）
   function exhibitPlay(kind, list, i) {
     while (i < list.length && !refOk(list[i])) i++;
-    if (i >= list.length) { exhibitScreen(kind === 'start' ? 'thanks' : 'clear'); return; }
+    if (i >= list.length) { if (kind === 'adventure') advReturn('leave'); else exhibitScreen(kind === 'start' ? 'thanks' : 'clear'); return; }
     app.run = { kind: kind, list: list, i: i };
     showHome(false);
     loadRef(list[i]);
@@ -4827,8 +4839,10 @@
   el.btnHome.addEventListener('click', goHome);
   if (el.btnSavePlay) el.btnSavePlay.addEventListener('click', savePlay);
   // 展示モードの左上「⌂ タイトル」: 確かめてから最初の画面へ（遊んでいたステージは続きから戻れない。オーナー 10/31）
+  if (ADV) el.btnTitle.textContent = '⌂ 外へ戻る';
   el.btnTitle.addEventListener('click', function () {
     el.btnTitle.blur();
+    if (ADV) { choose('外へ戻りますか？（このステージはクリアになりません）', [['外へ戻る', function () { advReturn('leave'); }]]); return; }
     choose(ui('exTitleAsk', 'タイトルに戻りますか？'), [[ui('exTitleGo', 'タイトルに戻る'), function () { exhibitScreen('title'); }]]);
   });
 
@@ -4914,6 +4928,11 @@
     app.resetPoint = R.clone(app.state);
     showHome(true, 'title');
     render();
+    // 外から来た: 共有の置き場所を読んでから（チュートリアルとみんなのステージの中身が決まってから）、そのステージを開く
+    if (ADV) fetchShared().then(function () {
+      if (refOk(ADV.stage)) exhibitPlay('adventure', [ADV.stage], 0);
+      else { window.alert('このステージが見つかりません: ' + ADV.stage + '\n外へ戻ります。'); advReturn('leave'); }
+    });
   } else {
     migrateOldStages();   // 段0: 前の作りかけ・前の保存を、自分のステージに一度だけ移す
     stampOwnUids();       // 背番号のない前からの自分のステージに、背番号を付ける（プレイ集の記録が指す番号）
