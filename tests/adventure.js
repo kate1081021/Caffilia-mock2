@@ -10,6 +10,7 @@ var B = R.BALANCE;
 var AS = require('../adventure/settings.js');
 var AM = require('../adventure/map.js');
 var AW = require('../adventure/world.js');
+var KAZAN = AM.find('kazan');   // 火山地帯（一覧の最初は「風で押す」）
 
 var passed = 0, failed = [];
 function test(name, fn) {
@@ -67,7 +68,7 @@ test('timeStep: その種類だけ起き、only でマスを絞れる', function
 });
 
 console.log('\n■ 外の地図の置き方');
-var S = S0(), W0 = AW.build(S);
+var S = S0(), W0 = AW.build(S, KAZAN);
 function walkable(s, x, y) { return R.inBounds(s, x, y) && R.isPassable(R.getTile(s, x, y)); }
 function windReach() { return B.breezeLength + (B.grow.enabled ? B.grow.galeLength : 0); }
 test('風が火山に届かない（どこに立って、どちらを向いても）', function () {
@@ -127,23 +128,26 @@ test('区間ごとの中身: 区間1 は炎なし・スライム、区間2 は�
 
 console.log('\n■ 外の動き');
 test('風の直撃でスライムが倒れ、運ばれる', function () {
-  var S = S0(), W = AW.build(S);
+  var S = S0(), W = AW.build(S, KAZAN);
   place(W, 7, 5, 'right');   // 2マス右に (9,5) のスライム
   ok(slimeAt(W, 9, 5));
   run(W, S, 0.05, { shoot: true });
   ok(!slimeAt(W, 9, 5) && !slimeAt(W, 10, 5), '倒れた');
   eq(W.kills, 1);
-  eq(R.getTile(W.s, 8, 5), 'breeze', '風が残る');
+  eq(R.getTile(W.s, 8, 5), 'empty', '風は何も残さない（外のはじめの値。オーナー 12/04）');
+  S.wind.leave = true;
+  W = AW.build(S, KAZAN); place(W, 7, 5, 'right'); run(W, S, 0.05, { shoot: true });
+  eq(R.getTile(W.s, 8, 5), 'breeze', '設定で入にすると残る');
 });
 test('いつでも撃てる（次に撃てるまでの間のあと、もう一度）', function () {
-  var S = S0(), W = AW.build(S);
+  var S = S0(), W = AW.build(S, KAZAN);
   place(W, 3, 3, 'down');
   ok(AW.shoot(W, S)); ok(!AW.shoot(W, S), 'すぐは撃てない');
   run(W, S, S.player.shotSec + 0.05, {});
   ok(AW.shoot(W, S), '間のあとは撃てる');
 });
 test('スライムを狙うと、風の通り道の炎で燃え広がりが起き、番のスライムが倒れる', function () {
-  var S = S0(), W = AW.build(S);
+  var S = S0(), W = AW.build(S, KAZAN);
   place(W, 21, 4, 'right');   // 右に炎の門 (22,4)、その向こうに番 (23,4)(24,4)
   run(W, S, 0.05, { shoot: true });
   ok(!slimeAt(W, 23, 4) && !slimeAt(W, 24, 4), '倒れた');
@@ -152,7 +156,8 @@ test('スライムを狙うと、風の通り道の炎で燃え広がりが起�
   ok(W.out.some(function (o) { return o.events.some(function (e) { return e.type === 'finisher' && e.name === '燃え広がり'; }); }));
 });
 test('マスごと: 風・小さな炎は、できてからの秒数で消える', function () {
-  var S = S0(), W = AW.build(S);
+  var S = S0(); S.wind.leave = true;   // 風を残して、消えるまでを見る
+  var W = AW.build(S, KAZAN);
   place(W, 21, 10, 'right');
   run(W, S, 0.05, { shoot: true });
   eq(R.getTile(W.s, 23, 10), 'smallfire');
@@ -167,22 +172,22 @@ test('マスごと: 風・小さな炎は、できてからの秒数で消える
   eq(R.getTile(W.s, 3, 4), 'empty');
 });
 test('種類ごと・まとめて・0 は起きない', function () {
-  var S = S0(); S.time.mode = 'kind'; S.time.parts.breeze = 2;
-  var W = AW.build(S); place(W, 3, 3, 'down');
+  var S = S0(); S.wind.leave = true; S.time.mode = 'kind'; S.time.parts.breeze = 2;
+  var W = AW.build(S, KAZAN); place(W, 3, 3, 'down');
   run(W, S, 1.5, {}); run(W, S, 0.05, { shoot: true });   // 1.55 秒に撃つ → 2 秒の区切りで消える
   run(W, S, 0.5, {});
   eq(R.getTile(W.s, 3, 4), 'empty', '種類ごとは◯秒おきに全部（撃ってからの長さによらない）');
-  S = S0(); S.time.mode = 'together'; S.time.together = 1;
-  W = AW.build(S); place(W, 3, 3, 'down'); run(W, S, 0.05, { shoot: true });
+  S = S0(); S.wind.leave = true; S.time.mode = 'together'; S.time.together = 1;
+  W = AW.build(S, KAZAN); place(W, 3, 3, 'down'); run(W, S, 0.05, { shoot: true });
   run(W, S, 0.8, {}); eq(R.getTile(W.s, 3, 4), 'breeze');
   run(W, S, 0.3, {}); eq(R.getTile(W.s, 3, 4), 'empty');
-  S = S0(); S.time.parts.breeze = 0;
-  W = AW.build(S); place(W, 3, 3, 'down'); run(W, S, 0.05, { shoot: true });
+  S = S0(); S.wind.leave = true; S.time.parts.breeze = 0;
+  W = AW.build(S, KAZAN); place(W, 3, 3, 'down'); run(W, S, 0.05, { shoot: true });
   run(W, S, 10, {}); eq(R.getTile(W.s, 3, 4), 'breeze', '0 は起きない');
 });
 test('炎の上にいると◯秒ごとにダメージ（味方にも同じ）', function () {
   var S = S0(); S.slime.damage = 0;   // 隣の番のスライムの体当たりは数えない
-  var W = AW.build(S);
+  var W = AW.build(S, KAZAN);
   var u = place(W, 22, 4, 'left');
   var hp = u.hp;
   run(W, S, S.time.parts.fireDamage + 0.05, {});
@@ -190,7 +195,7 @@ test('炎の上にいると◯秒ごとにダメージ（味方にも同じ）',
 });
 test('スライムは気づくと追ってきて、隣で体当たり。HP 0 で立ち直る場所へ', function () {
   var S = S0(); S.player.hp = 1;
-  var W = AW.build(S);
+  var W = AW.build(S, KAZAN);
   place(W, 9, 7, 'up');   // (9,5) のスライムから2マス
   run(W, S, 3, {});
   ok(W.falls >= 1, '倒れて立ち直った');
@@ -198,7 +203,7 @@ test('スライムは気づくと追ってきて、隣で体当たり。HP 0 で
   eq([u.x, u.y], W.checkpoint); eq(u.hp, 1);
 });
 test('スライムは炎を避けるので、炎の門の向こうにたまる', function () {
-  var S = S0(), W = AW.build(S);
+  var S = S0(), W = AW.build(S, KAZAN);
   var far = R.enemiesOf(W.s).filter(function (e) { return e.x > 40; }).map(function (e) { return e.id; });
   place(W, 39, 7, 'right');
   run(W, S, 8, {});
@@ -206,13 +211,13 @@ test('スライムは炎を避けるので、炎の門の向こうにたまる',
   ok(slimeAt(W, 41, 7), '門のすぐ向こうにいる');
 });
 test('番をするスライムは、仲間に呼ばれても持ち場を離れない', function () {
-  var S = S0(), W = AW.build(S);
+  var S = S0(), W = AW.build(S, KAZAN);
   place(W, 20, 7, 'up');   // 区間1 のスライムは気づいて寄ってくる。番 (23,4) は2マス先の炎の向こう
   run(W, S, 4, {});
   ok(slimeAt(W, 23, 4) && slimeAt(W, 24, 4), '番はそのまま');
 });
 test('入口に入ろうとすると、そこへは進まずに入口の印が立ち、止まる', function () {
-  var S = S0(), W = AW.build(S);
+  var S = S0(), W = AW.build(S, KAZAN);
   place(W, 57, 7, 'right');
   R.enemiesOf(W.s).forEach(function (e) { e.adv.guard = true; });
   run(W, S, 0.05, { dir: 'right' });
@@ -253,7 +258,7 @@ test('区画へ行く前に控え、クリアして戻ると after の地図の�
   });
 });
 test('やめて戻ると、同じ地図の入口の前から続き（倒したスライムはそのまま）。クリアで after: end ならここまで', function () {
-  var S = S0(), W = AW.build(S);
+  var S = S0(), W = AW.build(S, KAZAN);
   place(W, 7, 5, 'right'); run(W, S, 0.05, { shoot: true }); eq(W.kills, 1);
   place(W, 57, 7, 'right'); R.enemiesOf(W.s).forEach(function (e) { e.adv.guard = true; });
   run(W, S, 0.5, { dir: 'right' });
@@ -282,8 +287,72 @@ test('仲間を切り替えると、同じ場所・同じ向きで次の魔法�
     var v = AW.lead(W); eq(v.magic, 'fire'); eq([v.x, v.y, v.facing], [0, 0, 'down']); eq(v.hp, S.player.hp);
     eq(R.alliesOf(W.s).length, 1, '地図の上には1人だけ');
     AW.switchMember(W, S, 1); eq(AW.lead(W).magic, 'wind'); eq(AW.lead(W).hp, 3);
-    var W1 = AW.build(S); ok(!AW.switchMember(W1, S, 1), '1人なら切り替えない');
+    var W1 = AW.build(S, KAZAN); ok(!AW.switchMember(W1, S, 1), '1人なら切り替えない');
   });
+});
+
+console.log('\n■ 風で押す（oshi）');
+var OSHI = AM.find('oshi');
+function oshi() { var S = S0(); return { S: S, W: AW.build(S, OSHI) }; }
+// その場所から撃つ（次に撃てるまで待ってから）
+function blowAt(G, x, y, dir) { place(G.W, x, y, dir); run(G.W, G.S, G.S.player.shotSec + 0.05, {}); ok(AW.shoot(G.W, G.S), '撃てる ' + x + ',' + y); }
+function rockOf(W) { return W.s.units.filter(function (u) { return u.kind === 'rock'; })[0] || null; }
+function foe(W, role) { return R.enemiesOf(W.s).filter(function (e) { return e.adv && e.adv.role === role; })[0] || null; }
+test('一覧の最初は「風で押す」（火山地帯より前）', function () {
+  eq(AM.MAPS[0].id, 'oshi'); ok(AM.MAPS.indexOf(KAZAN) > 0);
+});
+test('置いたもの: 岩1つ・スライム2・動かない敵・硬い敵・強い敵。スライムは岩でつぶれる', function () {
+  var W = oshi().W;
+  eq([rockOf(W).x, rockOf(W).y], [5, 14]);
+  var sl = R.enemiesOf(W.s).filter(function (e) { return e.adv.kind === 'slime'; });
+  eq(sl.length, 2); ok(sl.every(function (e) { return e.squish; }));
+  eq(['guard', 'hard', 'boss'].map(function (r) { var e = foe(W, r); return [e.x, e.y]; }), [[5, 15], [9, 6], [8, 2]]);
+  eq(R.getTile(W.s, 5, 7), 'crumble'); eq(R.getTile(W.s, 0, 0), 'abyss');
+});
+test('動かない敵は、奥へは押せない（後ろが岩）。横から押すとどく。風だけでは倒れない', function () {
+  var G = oshi(), g = foe(G.W, 'guard');
+  blowAt(G, 5, 16, 'up');
+  var g1 = R.findUnit(G.W.s, g.id);
+  eq([g1.x, g1.y], [5, 15], '岩でふさがっている');
+  eq([rockOf(G.W).x, rockOf(G.W).y], [5, 14], '岩も動かない（風は敵で止まる）');
+  ok(g1.hp > 1, '倒れない');
+  blowAt(G, 3, 15, 'right');
+  var g2 = R.findUnit(G.W.s, g.id); eq([g2.x, g2.y], [6, 15]);
+});
+test('岩を7回押すと、スライム2つがつぶれ、崩れる壁と岩が両方壊れて通れる', function () {
+  var G = oshi();
+  blowAt(G, 3, 15, 'right');   // 動かない敵をどかす
+  for (var i = 0; i < 7; i++) blowAt(G, 5, 15 - i, 'up');
+  eq(rockOf(G.W), null, '岩は壊れた');
+  eq(R.getTile(G.W.s, 5, 7), 'empty', '崩れる壁も壊れた');
+  eq(G.W.kills, 2, 'スライム2つ');
+});
+test('硬い敵は右へ2回押すと奈落へ落ちる。強い敵も押して落とせる。G でここまで', function () {
+  var G = oshi();
+  blowAt(G, 7, 6, 'right'); var h = foe(G.W, 'hard'); eq([h.x, h.y], [10, 6]);
+  blowAt(G, 9, 6, 'right'); eq(foe(G.W, 'hard'), null, '落ちた'); eq(G.W.kills, 1);
+  blowAt(G, 10, 2, 'left'); blowAt(G, 8, 2, 'left'); blowAt(G, 7, 2, 'left');
+  eq(foe(G.W, 'boss'), null, '強い敵も落ちた');
+  place(G.W, 8, 1, 'up'); run(G.W, G.S, 0.3, { dir: 'up' });
+  ok(G.W.done, 'ここまで');
+});
+test('奈落へは歩いて入らない。敵はその場から動かず、隣にいると体当たり', function () {
+  var G = oshi(); G.S.player.hp = 9;
+  place(G.W, 6, 1, 'left'); run(G.W, G.S, 0.5, { dir: 'left' });
+  eq([AW.lead(G.W).x, AW.lead(G.W).y], [6, 1], '奈落の手前で止まる');
+  place(G.W, 7, 2, 'right'); run(G.W, G.S, 3, {});
+  var k = foe(G.W, 'boss'); eq([k.x, k.y], [8, 2], '動かない');
+  ok(AW.lead(G.W).hp < 9, '体当たりされた');
+});
+test('味方が落ちたら、この区間の最初から', function () {
+  var G = oshi();
+  var u = AW.lead(G.W); u.x = 6; u.y = 2;
+  var e = R.addAlly(G.W.s, 'wind', 7, 2, 'left');
+  var r = R.act(G.W.s, e.id, { dir: 'left' });   // ほかの風で、味方が左の奈落へ（味方も同じ法則で落ちる）
+  ok(r.ok, r.error);
+  ok(r.events.some(function (ev) { return ev.type === 'push' && ev.combo === 'fall'; }), '落ちた');
+  AW.take(G.W, r, 'shot');   // 撃ったあとと同じ受け取り方
+  var me = AW.lead(G.W); eq([me.x, me.y], G.W.start, '最初の場所'); eq(G.W.falls, 1);
 });
 
 console.log('\n■ 外の設定');

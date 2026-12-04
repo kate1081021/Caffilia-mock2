@@ -259,6 +259,10 @@ html:not(.view-depth) .board-wrap.cam .board { transform: translateY(var(--cam-y
 .t-breeze .tile-label { color: #0369a1; text-shadow: none; }
 .t-firewhirl { background: repeating-conic-gradient(from 0deg at 50% 50%, #f97316 0 18deg, #fdba74 18deg 36deg); animation: spinbg 1s linear infinite; }
 .t-firewhirl .tile-label { color: #7c2d12; text-shadow: 0 0 3px #fff; }
+.t-crumble { background: repeating-linear-gradient(0deg, #7a6656 0 10px, #5d4c40 10px 12px), #7a6656; }   /* 崩れる壁（岩が当たると壊れる） */
+.t-crumble .tile-label { color: #fff; text-shadow: 0 0 3px #2b211c; }
+.t-abyss { background: radial-gradient(circle at 50% 50%, #2a2040 0, #07050a 70%); }   /* 奈落（押されて入ると落ちる） */
+.t-abyss .tile-label { color: #9a8fb8; }
 @keyframes breezebg { from { background-position: 0 0; } to { background-position: 60px 0; } }
 .t-tornado { background: repeating-conic-gradient(from 0deg at 50% 50%, #94a3b8 0 18deg, #cbd5e1 18deg 36deg); animation: spinbg 1.2s linear infinite; }
 .t-tornado .tile-label { color: #1e293b; text-shadow: 0 0 3px #fff; }

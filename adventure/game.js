@@ -91,6 +91,8 @@
         }
       }
     }
+    var fallen = {};
+    ev.forEach(function (e) { if (e.type === 'push' && e.combo === 'fall') fallen[e.id] = e.to; });
     ev.forEach(function (e) {
       if (e.text && S.view.log) logs.push(e.text);
       var at = e.at || (e.cells && e.cells[0]);
@@ -101,19 +103,26 @@
       }
       if (e.type === 'death' && at) {
         var p = rp[e.id] || { x: at[0], y: at[1] };
-        ghosts.push({ x: p.x, y: p.y, until: t + 0.05, side: e.side, done: false });
+        // 落ちた: 穴のマスへすべりこみ、小さくなって消える。ほかは光ってはじける（岩は砕ける）
+        ghosts.push({ x: p.x, y: p.y, until: t + 0.05, side: e.side, kind: e.kind, look: lookOf(e.id), done: false,
+          fall: fallen[e.id] ? { to: fallen[e.id], t0: t } : null });
       }
+      if (e.type === 'push' && e.combo === 'break' && e.to) { shake = { t0: t, amp: 6 }; puff(e.to[0], e.to[1], 'rubble', 18); }
+      if (e.type === 'push' && e.combo === 'crush' && e.to) shake = { t0: t, amp: 3 };
       if ((e.type === 'smallfireOut' || e.type === 'burnOut') && e.cells) e.cells.forEach(function (c) { puff(c[0], c[1], 'smoke', 4); });
       if (e.type === 'fireSpread' && e.cells) e.cells.forEach(function (c) { puff(c[0], c[1], 'ember', 8); });
       if (e.type === 'revive' || e.type === 'switch') { fx.push({ type: 'revive', cell: e.cells[0], t0: ft }); rp[e.id] = { x: e.cells[0][0], y: e.cells[0][1] }; }
     });
     if (logs.length > 60) logs = logs.slice(-60);
   }
+  // 消える前のユニットの見た目（ghost を描くため）
+  var looks = {};
+  function lookOf(id) { return looks[id] || null; }
   function puff(x, y, kind, n, delay) {
     for (var i = 0; i < n; i++) {
-      var a = Math.random() * Math.PI * 2, sp = kind === 'goo' ? 2.2 : kind === 'ember' ? 1.4 : 0.6;
+      var a = Math.random() * Math.PI * 2, sp = kind === 'goo' ? 2.2 : kind === 'ember' ? 1.4 : kind === 'rubble' ? 2.6 : 0.6;
       parts.push({ x: x + 0.5, y: y + 0.5, vx: Math.cos(a) * sp * (0.4 + Math.random()), vy: Math.sin(a) * sp * (0.4 + Math.random()) - (kind === 'smoke' ? 0.6 : 0),
-        life: kind === 'smoke' ? 0.9 : 0.6, age: -(delay || 0), kind: kind, size: kind === 'smoke' ? 0.18 : 0.08 });
+        life: kind === 'smoke' ? 0.9 : 0.6, age: -(delay || 0), kind: kind, size: kind === 'smoke' ? 0.18 : kind === 'rubble' ? 0.07 + Math.random() * 0.06 : 0.08 });
     }
   }
 
@@ -170,6 +179,20 @@
   function buildPanel() {
     body.innerHTML = '';
     document.getElementById('export-box').hidden = true;
+    // 区間（地図）を切り替える。選ぶと、その区間のはじめから（#map=id も書きかえる。読み直しても同じ区間）
+    var ms = document.createElement('section');
+    var mh = document.createElement('h3'); mh.textContent = '区間'; ms.appendChild(mh);
+    var mrow = document.createElement('label'); mrow.className = 'row';
+    var mname = document.createElement('span'); mname.className = 'name'; mname.textContent = 'いまの区間'; mrow.appendChild(mname);
+    var mctl = document.createElement('span'); mctl.className = 'ctl';
+    var msel = document.createElement('select');
+    MAPS.MAPS.forEach(function (m) { var op = document.createElement('option'); op.value = m.id; op.textContent = m.name || m.id; if (m.id === W.mapId) op.selected = true; msel.appendChild(op); });
+    msel.addEventListener('change', function () {
+      var m = MAPS.find(msel.value); if (!m) return;
+      try { history.replaceState(null, '', location.pathname + location.search + '#map=' + m.id); } catch (e) { /* そのままでも切り替わる */ }
+      setWorld(AW.build(S, m));
+    });
+    mctl.appendChild(msel); mrow.appendChild(mctl); ms.appendChild(mrow); body.appendChild(ms);
     var group = null, sec = null;
     AS.ITEMS.forEach(function (it) {
       if (!shown(it)) return;
@@ -254,7 +277,20 @@
       g.fill();
     }
   }
+  // 奈落: 底の見えない穴。上が地面なら、ふちに崖の断面を描く
+  function drawAbyss(x, y, px, py, c) {
+    g.fillStyle = '#07050a'; g.fillRect(px, py, c, c);
+    var grd = g.createRadialGradient(px + c / 2, py + c / 2, 0, px + c / 2, py + c / 2, c * 0.8);
+    grd.addColorStop(0, 'rgba(40,30,60,0.35)'); grd.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grd; g.fillRect(px, py, c, c);
+    var up = R.inBounds(W.s, x, y - 1) ? R.getTile(W.s, x, y - 1) : 'abyss';
+    if (up !== 'abyss') {
+      g.fillStyle = '#3a2d27'; g.fillRect(px, py, c, c * 0.22);
+      g.fillStyle = '#241b17'; g.fillRect(px, py + c * 0.22, c, c * 0.08);
+    }
+  }
   function drawTile(tile, x, y, px, py, c) {
+    if (tile === 'abyss') { drawAbyss(x, y, px, py, c); return; }
     drawGround(x, y, px, py, c);
     var t = ft, h = hash(x, y);
     if (tile === 'empty') return;
@@ -304,6 +340,22 @@
         g.bezierCurveTo(px + c * 0.4, yy - c * 0.12, px + c * 0.6, yy + c * 0.12, px + c * (0.7 + ph2 * 0.2), yy);
         g.stroke();
       }
+      return;
+    }
+    if (tile === 'abyss') { drawAbyss(x, y, px, py, c); return; }
+    if (tile === 'crumble') {
+      // 崩れる壁: 山（壊れない壁）とは違う、ひびの入った積み石
+      g.fillStyle = '#7a6656'; g.fillRect(px + 1, py + 1, c - 2, c - 2);
+      g.fillStyle = '#5d4c40';
+      for (var r = 0; r < 4; r++) {
+        var yy2 = py + 1 + r * (c - 2) / 4, off = (r % 2) * c * 0.25;
+        g.fillRect(px + 1, yy2, c - 2, Math.max(1, c * 0.03));
+        for (var q = 0; q < 3; q++) g.fillRect(px + off + q * c * 0.5, yy2, Math.max(1, c * 0.03), (c - 2) / 4);
+      }
+      g.strokeStyle = '#2b211c'; g.lineWidth = Math.max(1.5, c * 0.045);
+      g.beginPath(); g.moveTo(px + c * 0.5, py + c * 0.06); g.lineTo(px + c * 0.42, py + c * 0.3); g.lineTo(px + c * 0.58, py + c * 0.48); g.lineTo(px + c * 0.4, py + c * 0.72); g.lineTo(px + c * 0.52, py + c * 0.95); g.stroke();
+      g.beginPath(); g.moveTo(px + c * 0.58, py + c * 0.48); g.lineTo(px + c * 0.82, py + c * 0.56); g.stroke();
+      g.fillStyle = 'rgba(150,135,120,0.9)'; g.fillRect(px + c * 0.18, py + c * 0.9, c * 0.08, c * 0.06); g.fillRect(px + c * 0.7, py + c * 0.88, c * 0.06, c * 0.08);
       return;
     }
     // ほかの自然（外ではふつう出ない）: 色と字
@@ -369,6 +421,39 @@
       g.fillText('!', cx, cy - h * 2.4);
     }
     if (u.burn > 0) flame(cx + w * 0.7, cy - h * 1.9, c * 0.35, ft, 0.3, false);
+  }
+  // 岩: 丸い大岩（置きもの。風で押せる）
+  function drawRock(x, y, c, id) {
+    var cx = x + c / 2, cy = y + c * 0.62;
+    g.fillStyle = 'rgba(0,0,0,0.3)'; g.beginPath(); g.ellipse(cx, y + c * 0.9, c * 0.38, c * 0.08, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#8d8781';
+    g.beginPath(); g.moveTo(cx - c * 0.4, cy + c * 0.26); g.quadraticCurveTo(cx - c * 0.46, cy - c * 0.2, cx - c * 0.1, cy - c * 0.38);
+    g.quadraticCurveTo(cx + c * 0.3, cy - c * 0.46, cx + c * 0.42, cy - c * 0.02); g.quadraticCurveTo(cx + c * 0.46, cy + c * 0.24, cx + c * 0.3, cy + c * 0.3); g.closePath(); g.fill();
+    g.fillStyle = '#a9a39c'; g.beginPath(); g.ellipse(cx - c * 0.12, cy - c * 0.18, c * 0.16, c * 0.1, -0.4, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#5f5a55'; g.lineWidth = Math.max(1, c * 0.03);
+    g.beginPath(); g.moveTo(cx + c * 0.05, cy - c * 0.05); g.lineTo(cx + c * 0.2, cy + c * 0.1); g.lineTo(cx + c * 0.16, cy + c * 0.24); g.stroke();
+  }
+  // 押す区間の敵: 動かない敵（灰色の石の番人）・硬い敵（鎧の青黒）・強い敵（大きな赤）。どれもその場から動かない
+  var FOE_LOOK = { guard: ['#8a8580', '#5d5955', 1], hard: ['#3e5370', '#26354a', 1.05], boss: ['#b33a3a', '#7a2020', 1.25] };
+  function drawFoe(u, x, y, c, flash) {
+    var role = (u.adv && u.adv.role) || 'guard', L = FOE_LOOK[role] || FOE_LOOK.guard, k = L[2];
+    var bob = Math.sin(ft * 2.4 + (u.id.charCodeAt(1) || 0)) * 0.5 + 0.5;
+    var cx = x + c / 2, base = y + c * 0.9, w = c * 0.38 * k, h = c * 0.74 * k;
+    g.fillStyle = 'rgba(0,0,0,0.3)'; g.beginPath(); g.ellipse(cx, base, w * 1.05, c * 0.08, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = flash ? '#fff' : L[0];
+    g.beginPath(); g.moveTo(cx - w, base); g.lineTo(cx - w * 0.9, base - h * 0.7); g.quadraticCurveTo(cx, base - h * (1.05 + bob * 0.02), cx + w * 0.9, base - h * 0.7); g.lineTo(cx + w, base); g.closePath(); g.fill();
+    g.fillStyle = flash ? '#ddd' : L[1];
+    g.fillRect(cx - w, base - h * 0.32, w * 2, h * 0.1);   // 帯
+    if (role === 'hard') { g.fillRect(cx - w * 1.1, base - h * 0.74, w * 0.36, h * 0.2); g.fillRect(cx + w * 0.74, base - h * 0.74, w * 0.36, h * 0.2); }   // 肩当て
+    if (role === 'boss') { g.beginPath(); g.moveTo(cx - w * 0.55, base - h * 0.88); g.lineTo(cx - w * 0.75, base - h * 1.18); g.lineTo(cx - w * 0.3, base - h * 0.96); g.fill(); g.beginPath(); g.moveTo(cx + w * 0.55, base - h * 0.88); g.lineTo(cx + w * 0.75, base - h * 1.18); g.lineTo(cx + w * 0.3, base - h * 0.96); g.fill(); }   // 角
+    var D = R.DIRS[u.facing] || R.DIRS.down, ex = D.dx * c * 0.06, ey = D.dy * c * 0.03;
+    g.fillStyle = role === 'boss' ? '#ffd23f' : role === 'hard' ? '#9fd3ff' : '#2a2725';
+    [-1, 1].forEach(function (s) { g.beginPath(); g.ellipse(cx + s * w * 0.35 + ex, base - h * 0.62 + ey, c * 0.045 * k, c * 0.03 * k, 0, 0, Math.PI * 2); g.fill(); });
+    // 残りの HP（減っているときだけ。細い棒）
+    if (u.hp !== undefined && u.maxHp && u.hp < u.maxHp) {
+      g.fillStyle = 'rgba(0,0,0,0.5)'; g.fillRect(cx - w, base - h * 1.15, w * 2, c * 0.06);
+      g.fillStyle = '#ef4444'; g.fillRect(cx - w, base - h * 1.15, w * 2 * Math.max(0, u.hp / u.maxHp), c * 0.06);
+    }
   }
   function drawMage(u, x, y, c) {
     var p = W.pl[u.id] || {};
@@ -474,21 +559,43 @@
     var units = W.s.units.slice().sort(function (a, b) { return (rp[a.id] ? rp[a.id].y : a.y) - (rp[b.id] ? rp[b.id].y : b.y); });
     units.forEach(function (u) {
       var p = rp[u.id], px = X0 + p.x * c, py = Y0 + p.y * c;
-      if (u.side === 'enemy') drawSlime(u, px, py, c, false);
+      looks[u.id] = { side: u.side, kind: u.kind, adv: u.adv, facing: u.facing };
+      if (u.side === 'enemy' && u.adv && u.adv.kind === 'foe') drawFoe(u, px, py, c, false);
+      else if (u.side === 'enemy') drawSlime(u, px, py, c, false);
       else if (u.side === 'ally') drawMage(u, px, py, c);
+      else if (u.kind === 'rock') drawRock(px, py, c, u.id);
     });
     ghosts = ghosts.filter(function (gh) {
-      if (ft < gh.until) { if (gh.side === 'enemy') drawSlime({ id: 'E0', facing: 'down', burn: 0 }, X0 + gh.x * c, Y0 + gh.y * c, c, Math.floor(ft * 20) % 2 === 0); return true; }
-      if (!gh.done) { gh.done = true; puff(gh.x, gh.y, gh.side === 'enemy' ? 'goo' : 'smoke', 14); }
+      var lk = gh.look || {};
+      var paint = function (gx, gy, flash) {
+        if (gh.kind === 'rock') drawRock(gx, gy, c, 'g');
+        else if (gh.side === 'enemy' && lk.adv && lk.adv.kind === 'foe') drawFoe({ id: 'E0', facing: lk.facing || 'down', adv: lk.adv, burn: 0 }, gx, gy, c, flash);
+        else if (gh.side === 'enemy') drawSlime({ id: 'E0', facing: 'down', burn: 0 }, gx, gy, c, flash);
+        else if (gh.side === 'ally') drawMage({ id: 'ghost', magic: 'wind', facing: lk.facing || 'down' }, gx, gy, c);
+      };
+      if (gh.fall) {
+        // 落ちる: 穴のマスへすべりこんでから、小さく暗くなって消える
+        var fa = ft - gh.fall.t0, slide = Math.min(1, Math.max(0, fa / 0.12));
+        if (fa > 0.75) return false;
+        var fx0 = gh.x + (gh.fall.to[0] - gh.x) * slide, fy0 = gh.y + (gh.fall.to[1] - gh.y) * slide;
+        var sc = fa < 0.12 ? 1 : Math.max(0.05, 1 - (fa - 0.12) / 0.6);
+        var cx0 = X0 + (fx0 + 0.5) * c, cy0 = Y0 + (fy0 + 0.5) * c;
+        g.save(); g.translate(cx0, cy0 + (1 - sc) * c * 0.25); g.scale(sc, sc); g.globalAlpha = Math.max(0, sc);
+        paint(-c / 2, -c / 2, false);
+        g.restore(); g.globalAlpha = 1;
+        return true;
+      }
+      if (ft < gh.until) { paint(X0 + gh.x * c, Y0 + gh.y * c, Math.floor(ft * 20) % 2 === 0); return true; }
+      if (!gh.done) { gh.done = true; puff(gh.x, gh.y, gh.kind === 'rock' ? 'rubble' : gh.side === 'enemy' ? 'goo' : 'smoke', 14); }
       return false;
     });
     // 粒
     parts = parts.filter(function (p) {
       p.age += dt; if (p.age < 0) return true;
       if (p.age > p.life) return false;
-      p.x += p.vx * dt; p.y += p.vy * dt; if (p.kind === 'goo') p.vy += 6 * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt; if (p.kind === 'goo' || p.kind === 'rubble') p.vy += 6 * dt;
       var al = 1 - p.age / p.life;
-      g.fillStyle = p.kind === 'goo' ? 'rgba(110,210,100,' + al + ')' : p.kind === 'ember' ? 'rgba(255,' + Math.round(140 + 100 * al) + ',40,' + al + ')' : 'rgba(150,140,135,' + (al * 0.6) + ')';
+      g.fillStyle = p.kind === 'rubble' ? 'rgba(150,135,120,' + al + ')' : p.kind === 'goo' ? 'rgba(110,210,100,' + al + ')' : p.kind === 'ember' ? 'rgba(255,' + Math.round(140 + 100 * al) + ',40,' + al + ')' : 'rgba(150,140,135,' + (al * 0.6) + ')';
       g.beginPath(); g.arc(X0 + p.x * c, Y0 + p.y * c, c * p.size * (p.kind === 'smoke' ? 1 + p.age : 1), 0, Math.PI * 2); g.fill();
       return true;
     });

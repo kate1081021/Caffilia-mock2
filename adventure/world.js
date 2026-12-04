@@ -30,6 +30,7 @@
     var rows = map.rows, w = rows[0].length, h = rows.length;
     var B = R.BALANCE;
     B.turnMode = 'single';   // 撃ったらすぐ起きる（構えない）
+    B.breezeStays = !!(S.wind && S.wind.leave);   // 吹いたあとに風を残すか（外は切。オーナー 12/04）
     B.maxBoardSize = Math.max(B.maxBoardSize, w, h);   // 外の地図は区画の盤面より広い（このページの中だけ）
     var s = R.createState({ size: w, blank: true });
     if (h !== w) s.h = h; else delete s.h;
@@ -38,7 +39,8 @@
     s.conditions = [];       // 勝ち負けで止まらない
     s.counters = {};
     var start = null, checks = [], goal = [], doors = [];
-    var slimes = [];
+    var slimes = [], foes = [], rocks = [];
+    var FOE = { b: 'guard', H: 'hard', K: 'boss' };
     for (var y = 0; y < h; y++) {
       for (var x = 0; x < w; x++) {
         var ch = rows[y][x];
@@ -47,6 +49,8 @@
         else if (ch === 'C') checks.push([x, y]);
         else if (ch === 'G') goal.push([x, y]);
         else if (ch === 'S' || ch === 's') slimes.push({ x: x, y: y, guard: ch === 's' });
+        else if (FOE[ch]) foes.push({ x: x, y: y, role: FOE[ch] });
+        else if (ch === 'o') rocks.push([x, y]);
         else if (/[1-9]/.test(ch)) doors.push({ ch: ch, x: x, y: y, def: (map.doors || {})[ch] || {} });
       }
     }
@@ -76,8 +80,18 @@
       var e = R.addEnemy(s, 'water', c.x, c.y, 'left');
       e.hp = e.maxHp = S.slime.hp;
       e.name = c.guard ? '番のスライム' : 'スライム';
+      e.squish = true;   // 岩でつぶれる（ルールの押しの組み合わせ PUSH_TABLE）
       e.adv = { kind: 'slime', guard: c.guard };
     });
+    // 押す区間の敵: その場から動かない。隣に来たら体当たり。風の直撃では倒しにくい（押して落とす）
+    var FOE_NAME = { guard: '動かない敵', hard: '硬い敵', boss: '強い敵' };
+    foes.forEach(function (c) {
+      var e = R.addEnemy(s, 'water', c.x, c.y, 'down');
+      e.hp = e.maxHp = S.foes[c.role + 'Hp'];
+      e.name = FOE_NAME[c.role];
+      e.adv = { kind: 'foe', role: c.role, still: true };
+    });
+    rocks.forEach(function (c) { R.addObject(s, 'rock', c[0], c[1]); });
     return W;
   }
   function doorAt(W, x, y) { return W.doors.filter(function (d) { return d.x === x && d.y === y; })[0] || null; }
@@ -295,12 +309,14 @@
       if (!m.aware && d <= notice) m.aware = true;
       if (!m.aware && !e.adv.guard && S.slime.alert > 0 && R.enemiesOf(W.s).some(function (o) { return o !== e && W.mob[o.id] && W.mob[o.id].aware && dist(o, e) <= S.slime.alert; })) m.aware = true;   // 気づいた仲間の近くにいたら、いっしょに気づく（番をするスライムは持ち場を離れない）
       if (m.aware && d > Math.max(S.slime.forget, notice)) m.aware = false;
+      var still = !!e.adv.still, atkSec = still ? S.foes.attackSec : S.slime.attackSec;
       if (d === 1) {   // 隣にいたら体当たり
         faceTo(e, u);
-        if (m.atk >= S.slime.attackSec) { m.atk = 0; hurt(W, S, u, S.slime.damage, e); u = lead(W); if (!u) return; }
+        if (m.atk >= atkSec) { m.atk = 0; hurt(W, S, u, still ? S.foes.damage : S.slime.damage, e); u = lead(W); if (!u) return; }
         return;
       }
-      m.atk = Math.min(m.atk, S.slime.attackSec * 0.5);   // 隣に来てから、少し間をおいて最初の体当たり
+      m.atk = Math.min(m.atk, atkSec * 0.5);   // 隣に来てから、少し間をおいて最初の体当たり
+      if (still) return;   // 押す区間の敵は歩かない
       if (!m.aware || m.move < S.slime.stepSec) return;
       m.move = 0;
       if (!field) field = distField(W, S, u);
@@ -313,7 +329,7 @@
     p.hurtT = 0;
     u.hp -= amount;
     emit(W, 'slime', [{ type: 'damage', id: u.id, side: u.side, amount: amount, src: 'slime', cells: [[u.x, u.y]], from: [by.x, by.y],
-      text: 'スライムの体当たりで' + amount + 'ダメージ（残りHP ' + Math.max(0, u.hp) + '）' }]);
+      text: (by.name || 'スライム') + 'の体当たりで' + amount + 'ダメージ（残りHP ' + Math.max(0, u.hp) + '）' }]);
     if (u.hp <= 0) revive(W, S);
   }
 
@@ -354,6 +370,7 @@
   //   入口に入ろうとした（W.enter）・外の終わり（W.done）のあとは止まる（画面が先へ進める）
   function update(W, S, dt, input) {
     W.S = S;
+    R.BALANCE.breezeStays = !!(S.wind && S.wind.leave);
     if (W.done || W.enter) return;
     W.t += dt;
     Object.keys(W.pl).forEach(function (id) { var p = W.pl[id]; p.moveT += dt; p.shotT += dt; p.hurtT += dt; });
@@ -366,7 +383,7 @@
     clock(W, S, dt);
   }
 
-  var api = { build: build, update: update, lead: lead, walk: walk, shoot: shoot, switchMember: switchMember, save: save, load: load, travel: travel, back: back, syncParty: syncParty, doorAt: doorAt, clock: clock, slimes: slimes, distField: distField, HOT: HOT };
+  var api = { build: build, update: update, take: take, lead: lead, walk: walk, shoot: shoot, switchMember: switchMember, save: save, load: load, travel: travel, back: back, syncParty: syncParty, doorAt: doorAt, clock: clock, slimes: slimes, distField: distField, HOT: HOT };
   if (NODE) module.exports = api;
   else root.ADV_WORLD = api;
 })(this);

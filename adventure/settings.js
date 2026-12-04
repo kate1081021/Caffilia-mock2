@@ -47,6 +47,14 @@
     { group: 'スライム', path: 'slime.attackSec', name: '体当たりの間の秒数', type: 'num', min: 0.1, max: 10, step: 0.1 },
     { group: 'スライム', path: 'slime.avoidFire', name: '炎・小さな炎を避けて歩く', type: 'bool' },
 
+    { group: '風', path: 'wind.leave', name: '吹いたあとのマスに風を残す', type: 'bool', note: '切ると、風は何も残さない（オーナー 12/04「一旦残さない」）。区画は今のまま残る' },
+
+    { group: '押す区間の敵', path: 'foes.guardHp', name: '動かない敵の HP', type: 'num', min: 1, max: 99, step: 1, note: '「最初から」で効く。風の直撃は 1。押すしかない、と分かる強さに' },
+    { group: '押す区間の敵', path: 'foes.hardHp', name: '硬い敵の HP', type: 'num', min: 1, max: 99, step: 1, note: '「最初から」で効く' },
+    { group: '押す区間の敵', path: 'foes.bossHp', name: '強い敵の HP', type: 'num', min: 1, max: 99, step: 1, note: '「最初から」で効く' },
+    { group: '押す区間の敵', path: 'foes.damage', name: '体当たりのダメージ', type: 'num', min: 0, max: 99, step: 1, note: '隣にいると体当たり。どの敵もその場から動かない' },
+    { group: '押す区間の敵', path: 'foes.attackSec', name: '体当たりの間の秒数', type: 'num', min: 0.1, max: 10, step: 0.1 },
+
     { group: '画面', path: 'view.cell', name: '1マスの大きさ（px）', type: 'num', min: 16, max: 128, step: 1 },
     { group: '画面', path: 'view.fx', name: '見せ方の速さ（1 がふつう。大きいほどゆっくり）', type: 'num', min: 0.1, max: 5, step: 0.1 },
     { group: '画面', path: 'view.pauseInPanel', name: 'このパネルを開いている間は止める', type: 'bool' },
@@ -61,6 +69,8 @@
     },
     player: { hp: 6, stepSec: 0.15, shotSec: 0.45, hurtSec: 1 },
     slime: { hp: 1, stepSec: 0.6, notice: 5, guardNotice: 1, alert: 4, forget: 12, damage: 1, attackSec: 1, avoidFire: true },
+    wind: { leave: false },
+    foes: { guardHp: 30, hardHp: 30, bossHp: 60, damage: 1, attackSec: 1.2 },
     view: { cell: 48, fx: 1, pauseInPanel: true, log: false }
   };
 

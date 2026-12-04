@@ -48,7 +48,9 @@
     tornado:   { name: '竜巻',     label: '竜', passable: false },   // 【新案】つむじ風に風で2×2に育つ
     breeze:    { name: '風',       label: '風', passable: true  },   // 【新案・試し】風の形（2マス）に残る風。ターン終了で消える
     gale:      { name: '強風',     label: '嵐', passable: true  },   // 【育つ】風の残るマスにもう一度風で、そこから奥へ吹く強い風。ターン終了でやむ
-    firewhirl: { name: '火の渦',   label: '渦', passable: false }    // 【新案・試し】風に火で2×2。水でセンタクキ。ターン終了で解けて炎
+    firewhirl: { name: '火の渦',   label: '渦', passable: false },   // 【新案・試し】風に火で2×2。水でセンタクキ。ターン終了で解けて炎
+    crumble:   { name: '崩れる壁', label: '崩', passable: false },   // 岩が当たると、岩といっしょに壊れて空きになる。風・魔法では壊れない。風を止める（オーナー 12/04）
+    abyss:     { name: '奈落',     label: '穴', passable: false }    // 穴が空いているだけ。歩いては入らない。押されて入ると落ちる（味方も）。風は上を吹き抜ける（オーナー 12/04）
   };
   var TILES = Object.keys(TILE_INFO);
 
@@ -108,9 +110,11 @@
   };
   var MISSIONS = Object.keys(MISSION_INFO);
   // 置きもの。fixed: 風で押されない・引き寄せられない
+  //   solid: 魔法でダメージを受けない（壊れるのは、押しの組み合わせ PUSH_TABLE で決まったときだけ）
   var OBJECT_INFO = {
     village: { name: '村',   fixed: true },
-    wagon:   { name: 'トロッコ', fixed: false }
+    wagon:   { name: 'トロッコ', fixed: false },
+    rock:    { name: '岩',   fixed: false, solid: true }   // 通れない。風で押せる。スライムをつぶす・崩れる壁と両方壊れる（オーナー 12/04）
   };
 
 
@@ -401,13 +405,14 @@
   function addEnemy(s, magic, x, y, facing) { var u = makeUnit(s, 'enemy', magic || B.enemy.defaultMagic, x, y, facing); s.units.push(u); return u; }
   function addObject(s, kind, x, y) {
     s.seq = (s.seq || 0) + 1;
-    var hpMax = B.mission[kind].hp;
+    var hpMax = (B.mission[kind] || { hp: 1 }).hp;   // 岩（solid）は HP を使わない
     var u = { id: 'O' + s.seq, side: 'object', kind: kind, magic: null, hp: hpMax, maxHp: hpMax, power: 0, move: 0,
       x: x, y: y, facing: 'up', stuck: false, acted: false, burn: 0 };
     s.units.push(u);
     return u;
   }
   function isFixed(u) { return u.side === 'object' && OBJECT_INFO[u.kind].fixed; }
+  function isSolid(u) { return u.side === 'object' && !!OBJECT_INFO[u.kind].solid; }
 
   // お題の状態。goal: トロッコのゴール、exit: 帰り口、treasure: 落ちている宝の位置（持たれていたら null）、carrier: 宝を持つ味方の id
   function newMission(type) {
@@ -514,7 +519,7 @@
   function applyHits(s, ctx, ev) {
     ctx.order.forEach(function (id) {
       var u = findUnit(s, id);
-      if (!u) return;
+      if (!u || isSolid(u)) return;
       var h = ctx.hits[id];
       u.hp -= h.amount;
       var d = {
@@ -2061,16 +2066,61 @@
     else if (whirlHit) growTornado(s, whirlHit[0], whirlHit[1], facing, ctx, ev, '【新案】つむじ風が水を巻き上げて竜巻になった');
   }
 
+  // 押されたものが何かに当たったときの組み合わせ（オーナー 12/04「自然×魔法の表と同じ考え方で、例外の処理ではなく組み合わせの表として持つ」）
+  //   mover: 押されたもの（'rock' = 岩、'any' = 何でも）。into: 押された先にあるもの（地形の名前か、'squish' = 岩でつぶれる者）
+  //   result: 'crush'  先の者が倒れ、押されたものはそのマスへ進む
+  //           'break'  押されたものと先の地形が両方壊れる（地形は空きになる）
+  //           'fall'   押されたものが落ちる（盤から消える。味方も同じ）
+  //   表にない組み合わせは、ふつうの押し: 先が通れて誰もいなければ1マス進む。ふさがっていれば動かない
+  var PUSH_TABLE = [
+    { mover: 'rock', into: 'squish',  result: 'crush' },   // 岩 × スライム
+    { mover: 'rock', into: 'crumble', result: 'break' },   // 岩 × 崩れる壁
+    { mover: 'any',  into: 'abyss',   result: 'fall' }     // 人・敵・岩 × 奈落
+  ];
+  function pushResult(s, o, nx, ny) {
+    var who = unitAt(s, nx, ny), tile = getTile(s, nx, ny);
+    var into = who ? (who.squish ? 'squish' : null) : tile;
+    var mover = o.side === 'object' ? o.kind : 'unit';
+    var hit = PUSH_TABLE.filter(function (r) { return r.into === into && (r.mover === 'any' || r.mover === mover); })[0];
+    return hit ? hit.result : null;
+  }
+  // 押されて消える（落ちる・壊れる）。倒れたのと同じく、盤から外す
+  function pushedAway(s, o, ev) { o.hp = 0; removeDead(s, ev); }
+
   // o を dir へ1マス押す（風で運ぶ・【育つ】盛り上がる山の押し出し）。押せたら true
-  //   動かない置きもの・盤の端・通れないマス・ユニットがいるときは押せない。氷の上は滑り、泥沼に入ればはまる
+  //   動かない置きもの・盤の端・通れないマス・ユニットがいるときは押せない（組み合わせの表 PUSH_TABLE にあるものは表のとおり）。
+  //   氷の上は滑り、泥沼に入ればはまる
   function pushOne(s, o, dir, ev, okText) {
     var F = DIRS[dir];
     var cx = o.x, cy = o.y, nx = cx + F.dx, ny = cy + F.dy;
-    var why = null;
+    var why = null, combo = null;
     if (isFixed(o)) why = '動かない';
     else if (!inBounds(s, nx, ny)) why = '盤の端';
+    else if ((combo = pushResult(s, o, nx, ny))) why = null;
     else if (!isPassable(getTile(s, nx, ny))) why = tileName(getTile(s, nx, ny)) + 'があって通れない';
     else if (unitAt(s, nx, ny)) why = unitLabel(s, unitAt(s, nx, ny)) + 'がいる';
+    if (combo === 'crush') {
+      var under = unitAt(s, nx, ny);
+      ev.push({ type: 'push', id: o.id, ok: true, combo: 'crush', from: [cx, cy], to: [nx, ny], target: under.id,
+        text: unitLabel(s, o) + 'が' + unitLabel(s, under) + 'を押しつぶした' });
+      pushedAway(s, under, ev);
+      o.x = nx; o.y = ny;
+      return true;
+    }
+    if (combo === 'break') {
+      ev.push({ type: 'push', id: o.id, ok: true, combo: 'break', from: [cx, cy], to: [nx, ny],
+        text: unitLabel(s, o) + 'が' + tileName(getTile(s, nx, ny)) + 'に当たって、両方壊れた' });
+      setTile(s, nx, ny, 'empty');
+      pushedAway(s, o, ev);
+      return true;
+    }
+    if (combo === 'fall') {
+      ev.push({ type: 'push', id: o.id, ok: true, combo: 'fall', from: [cx, cy], to: [nx, ny],
+        text: unitLabel(s, o) + 'は' + tileName(getTile(s, nx, ny)) + 'に落ちた' });
+      o.x = nx; o.y = ny;
+      pushedAway(s, o, ev);
+      return true;
+    }
     if (why) {
       ev.push({ type: 'push', id: o.id, ok: false, text: unitLabel(s, o) + 'は押されなかった（' + why + '）' });
       return false;
@@ -2116,12 +2166,16 @@
       if (t === 'sakura' || t === 'hillsakura' || (t === 'volcano' && B.sakura.from === 'fire')) { moment(s, ctx, 'wind', facing, 'fan', [[x, y]]); volcano = [x, y]; ctx.cells.push([x, y]); break; }
       if (t === 'volcano') { moment(s, ctx, 'wind', facing, 'stop', [[x, y]]); ctx.phrases.push('火山の陰で風が止まった'); blocked = true; break; }
       if (t === 'haunted') { moment(s, ctx, 'wind', facing, 'stop', [[x, y]]); ctx.phrases.push('オバケヤシキで風が止まった'); blocked = true; break; }
+      if (t === 'crumble') { moment(s, ctx, 'wind', facing, 'stop', [[x, y]]); ctx.phrases.push(tileName(t) + 'で風が止まった'); blocked = true; break; }   // 崩れる壁は風では壊れない（壊れるのは岩が当たったときだけ）
+      // 炎の上に人が立っていても、炎が先（オーナー 12/04「ユーザーに都合いいように。炎が先」）。火を吹くドラゴンのステージがこれを使う
       if (t === 'fire' || t === 'smallfire' || t === 'firewhirl') { moment(s, ctx, 'wind', facing, 'fan', [[x, y]]); origin = [x, y]; ctx.cells.push([x, y]); break; }
       path.push([x, y]);
       ctx.cells.push([x, y]);
       moment(s, ctx, 'wind', facing, 'pass', [[x, y]], function () {
         if (B.ideas.windClearsMirage && t === 'mirage') { setTile(s, x, y, 'empty'); ctx.phrases.push('【新案】風で蜃気楼が晴れた'); }
       });
+      // 風は最初に当たったもの（人・敵・置きもの）で止まり、そのものを風下へ押す（オーナー 12/04。前は通り道を吹き抜け、通り道の者をすべて運んだ）
+      if (unitAt(s, x, y)) break;
     }
     // 【新案】水を運ぶ: 通り道の川は水たまりになり、その川より風下の通り道の空きも水たまりになる
     var firstRiver = -1;
@@ -2151,7 +2205,7 @@
       growTornado(s, whirl[0], whirl[1], facing, ctx, ev);
     } else if (breezeMode) {
       // 【新案・試し】風の形のマスに、風が残る（空きだけ。ユニットがいてもよい）。ターン終了で消える
-      if (!origin && !volcano) {
+      if (!origin && !volcano && B.breezeStays !== false) {   // breezeStays: 切ると風は何も残さない（外はオーナー 12/04「一旦残さない」。区画はターンとの兼ね合いを考え中なので今のまま）
         var left = 0, galeLeft = 0, gale = null;
         path.forEach(function (c, j) {
           var tt = getTile(s, c[0], c[1]);
@@ -3187,7 +3241,7 @@
     var f = onlySet(only);
     s.units.forEach(function (u) {
       if (f && !f[u.id]) return;
-      if (onFire(s, u)) {
+      if (onFire(s, u) && !isSolid(u)) {
         u.hp -= B.fireTileDamage;
         ev.push({ type: 'damage', id: u.id, side: u.side, amount: B.fireTileDamage, src: 'burn', cells: [[u.x, u.y]], text: '炎の上の' + unitLabel(s, u) + 'に' + B.fireTileDamage + 'ダメージ（残りHP ' + Math.max(0, u.hp) + '）' });
       }
@@ -3205,7 +3259,7 @@
     var f = onlySet(only);
     s.units.forEach(function (u) {
       if (f && !f[u.id]) return;
-      if (!nearVolcano(s, u)) return;
+      if (!nearVolcano(s, u) || isSolid(u)) return;
       u.hp -= B.stage3.heat;
       ev.push({ type: 'damage', id: u.id, side: u.side, amount: B.stage3.heat, src: 'heat', cells: [[u.x, u.y]], text: '火山の熱で' + unitLabel(s, u) + 'に' + B.stage3.heat + 'ダメージ（残りHP ' + Math.max(0, u.hp) + '）' });
     });
@@ -3984,7 +4038,7 @@
   // 初期シナリオ
   //   . 空き  F 森  M 山  R 川  X 炎  s 小さな炎  V 火山  D 泥沼  P 水たまり  H 蜃気楼  I 氷  L 溶岩  W つむじ風  T 竜巻
   // ---------------------------------------------------------------
-  var CH = { '.': 'empty', F: 'forest', M: 'mountain', R: 'river', X: 'fire', s: 'smallfire', V: 'volcano', D: 'mud', P: 'puddle', H: 'mirage', I: 'ice', L: 'lava', W: 'whirlwind', T: 'tornado', B: 'breeze', Q: 'firewhirl', K: 'sakura', p: 'petals', G: 'deadforest', O: 'haunted', h: 'hill', g: 'thicket', b: 'gale', k: 'hillsakura' };
+  var CH = { '.': 'empty', F: 'forest', M: 'mountain', R: 'river', X: 'fire', s: 'smallfire', V: 'volcano', D: 'mud', P: 'puddle', H: 'mirage', I: 'ice', L: 'lava', W: 'whirlwind', T: 'tornado', B: 'breeze', Q: 'firewhirl', K: 'sakura', p: 'petals', G: 'deadforest', O: 'haunted', h: 'hill', g: 'thicket', b: 'gale', k: 'hillsakura', C: 'crumble', A: 'abyss' };
   var PRESETS = [
     {
       id: 'mDefense', name: '【お題】防衛', mission: 'defense',
