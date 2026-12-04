@@ -328,21 +328,50 @@ test('岩を7回押すと、スライム2つがつぶれ、崩れる壁と岩が
   eq(G.W.kills, 2, 'スライム2つ');
 });
 test('硬い敵は右へ2回押すと奈落へ落ちる。強い敵も押して落とせる。G でここまで', function () {
-  var G = oshi();
+  var G = oshi(); G.S.foes.bossStepSec = 5;   // 押して落とすことだけを見る（追ってくるのは下で）
   blowAt(G, 7, 6, 'right'); var h = foe(G.W, 'hard'); eq([h.x, h.y], [10, 6]);
   blowAt(G, 9, 6, 'right'); eq(foe(G.W, 'hard'), null, '落ちた'); eq(G.W.kills, 1);
-  blowAt(G, 10, 2, 'left'); blowAt(G, 8, 2, 'left'); blowAt(G, 7, 2, 'left');
+  blowAt(G, 10, 2, 'left'); blowAt(G, 9, 2, 'left'); blowAt(G, 8, 2, 'left');   // 2マス離れて押す（隣に立つと構えられる）
   eq(foe(G.W, 'boss'), null, '強い敵も落ちた');
   place(G.W, 8, 1, 'up'); run(G.W, G.S, 0.3, { dir: 'up' });
   ok(G.W.done, 'ここまで');
 });
-test('奈落へは歩いて入らない。敵はその場から動かず、隣にいると体当たり', function () {
+test('奈落へは歩いて入らない。動かない敵・硬い敵はその場から動かず、隣にいると体当たり', function () {
   var G = oshi(); G.S.player.hp = 9;
   place(G.W, 6, 1, 'left'); run(G.W, G.S, 0.5, { dir: 'left' });
   eq([AW.lead(G.W).x, AW.lead(G.W).y], [6, 1], '奈落の手前で止まる');
-  place(G.W, 7, 2, 'right'); run(G.W, G.S, 3, {});
-  var k = foe(G.W, 'boss'); eq([k.x, k.y], [8, 2], '動かない');
-  ok(AW.lead(G.W).hp < 9, '体当たりされた');
+  place(G.W, 8, 6, 'right'); run(G.W, G.S, 3, {});
+  var h = foe(G.W, 'hard'); eq([h.x, h.y], [9, 6], '動かない');
+  ok(AW.lead(G.W).hp < 9 && AW.lead(G.W).hp > 0, '体当たりされた（小さいダメージ）');
+});
+test('強い敵は気づくと追ってきて、隣で構えてから1発で倒す。やられたらこの区間の最初から（オーナー 12/04）', function () {
+  var G = oshi();
+  place(G.W, 10, 3, 'up');   // 広場に入った所（強い敵から3マス）
+  run(G.W, G.S, 0.5, {});
+  ok(G.W.mob[foe(G.W, 'boss').id].aware, '気づいた');
+  run(G.W, G.S, 4, {});
+  eq(G.W.falls, 1, 'やられた');
+  var me = AW.lead(G.W); eq([me.x, me.y], G.W.start, '最初の場所');
+});
+test('構えている間に押せば助かる', function () {
+  var G = oshi();
+  place(G.W, 10, 2, 'left');
+  var k = foe(G.W, 'boss'), m = function () { return G.W.mob[k.id] || {}; };
+  for (var i = 0; i < 100 && !m().near; i++) run(G.W, G.S, 0.05, {});
+  ok(m().near, '隣に来た');
+  run(G.W, G.S, G.S.foes.bossWindup * 0.5, {});   // 構えの途中
+  ok(AW.shoot(G.W, G.S), '撃てる');
+  var k2 = R.findUnit(G.W.s, k.id); eq(Math.abs(k2.x - 10) + Math.abs(k2.y - 2), 2, '1マス押し返した');
+  eq(G.W.falls, 0, 'やられていない');
+});
+test('出口の道に押しこんでも、強い敵は自分で歩いて出てくる（行き止まりにならない）', function () {
+  var G = oshi();
+  var k = foe(G.W, 'boss'); k.x = 8; k.y = 1;
+  place(G.W, 8, 3, 'up'); run(G.W, G.S, G.S.player.shotSec + 0.05, {});
+  ok(AW.shoot(G.W, G.S));
+  eq([R.findUnit(G.W.s, k.id).x, R.findUnit(G.W.s, k.id).y], [8, 0], '出口の道に入った');
+  run(G.W, G.S, G.S.foes.bossStepSec + 0.1, {});
+  ok(R.findUnit(G.W.s, k.id).y > 0, '出てきた');
 });
 test('味方が落ちたら、この区間の最初から', function () {
   var G = oshi();

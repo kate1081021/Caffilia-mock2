@@ -433,12 +433,20 @@
     g.strokeStyle = '#5f5a55'; g.lineWidth = Math.max(1, c * 0.03);
     g.beginPath(); g.moveTo(cx + c * 0.05, cy - c * 0.05); g.lineTo(cx + c * 0.2, cy + c * 0.1); g.lineTo(cx + c * 0.16, cy + c * 0.24); g.stroke();
   }
-  // 押す区間の敵: 動かない敵（灰色の石の番人）・硬い敵（鎧の青黒）・強い敵（大きな赤）。どれもその場から動かない
+  // 押す区間の敵: 動かない敵（灰色の石の番人）・硬い敵（鎧の青黒）はその場から動かない。強い敵（大きな赤）は気づくと追ってくる
   var FOE_LOOK = { guard: ['#8a8580', '#5d5955', 1], hard: ['#3e5370', '#26354a', 1.05], boss: ['#b33a3a', '#7a2020', 1.25] };
   function drawFoe(u, x, y, c, flash) {
     var role = (u.adv && u.adv.role) || 'guard', L = FOE_LOOK[role] || FOE_LOOK.guard, k = L[2];
     var bob = Math.sin(ft * 2.4 + (u.id.charCodeAt(1) || 0)) * 0.5 + 0.5;
-    var cx = x + c / 2, base = y + c * 0.9, w = c * 0.38 * k, h = c * 0.74 * k;
+    var m = W.mob[u.id] || {};
+    // 強い敵の構え: 隣に来てから体当たりまで、赤い光が強くなり、体が震える（この間に押せば助かる）
+    var wind = role === 'boss' && m.near ? Math.min(1, (m.atk || 0) / Math.max(0.1, S.foes.bossWindup)) : 0;
+    var cx = x + c / 2 + (wind ? Math.sin(ft * 60) * c * 0.04 * wind : 0), base = y + c * 0.9, w = c * 0.38 * k, h = c * 0.74 * k;
+    if (wind) {
+      var glow = g.createRadialGradient(cx, base - h * 0.5, 0, cx, base - h * 0.5, c * (0.5 + 0.4 * wind));
+      glow.addColorStop(0, 'rgba(255,60,40,' + (0.55 * wind) + ')'); glow.addColorStop(1, 'rgba(255,60,40,0)');
+      g.fillStyle = glow; g.fillRect(cx - c, base - h * 0.5 - c, c * 2, c * 2);
+    }
     g.fillStyle = 'rgba(0,0,0,0.3)'; g.beginPath(); g.ellipse(cx, base, w * 1.05, c * 0.08, 0, 0, Math.PI * 2); g.fill();
     g.fillStyle = flash ? '#fff' : L[0];
     g.beginPath(); g.moveTo(cx - w, base); g.lineTo(cx - w * 0.9, base - h * 0.7); g.quadraticCurveTo(cx, base - h * (1.05 + bob * 0.02), cx + w * 0.9, base - h * 0.7); g.lineTo(cx + w, base); g.closePath(); g.fill();
@@ -449,6 +457,15 @@
     var D = R.DIRS[u.facing] || R.DIRS.down, ex = D.dx * c * 0.06, ey = D.dy * c * 0.03;
     g.fillStyle = role === 'boss' ? '#ffd23f' : role === 'hard' ? '#9fd3ff' : '#2a2725';
     [-1, 1].forEach(function (s) { g.beginPath(); g.ellipse(cx + s * w * 0.35 + ex, base - h * 0.62 + ey, c * 0.045 * k, c * 0.03 * k, 0, 0, Math.PI * 2); g.fill(); });
+    // 強い敵が気づいた瞬間の「！」（スライムと同じ）
+    if (role === 'boss') {
+      if (m.aware && awareWas[u.id] === undefined) awareWas[u.id] = ft;
+      if (!m.aware) delete awareWas[u.id];
+      if (awareWas[u.id] !== undefined && ft - awareWas[u.id] < 0.8) {
+        g.fillStyle = '#ffd23f'; g.font = 'bold ' + Math.round(c * 0.42) + 'px sans-serif'; g.textAlign = 'center';
+        g.fillText('!', cx, base - h * 1.3);
+      }
+    }
     // 残りの HP（減っているときだけ。細い棒）
     if (u.hp !== undefined && u.maxHp && u.hp < u.maxHp) {
       g.fillStyle = 'rgba(0,0,0,0.5)'; g.fillRect(cx - w, base - h * 1.15, w * 2, c * 0.06);

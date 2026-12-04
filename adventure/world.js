@@ -89,7 +89,7 @@
       var e = R.addEnemy(s, 'water', c.x, c.y, 'down');
       e.hp = e.maxHp = S.foes[c.role + 'Hp'];
       e.name = FOE_NAME[c.role];
-      e.adv = { kind: 'foe', role: c.role, still: true };
+      e.adv = { kind: 'foe', role: c.role, still: c.role !== 'boss' };   // 強い敵だけ歩く（追ってくる）
     });
     rocks.forEach(function (c) { R.addObject(s, 'rock', c[0], c[1]); });
     return W;
@@ -305,19 +305,24 @@
       var m = W.mob[e.id] || (W.mob[e.id] = { move: 0, atk: 0, aware: false });
       m.move += dt; m.atk += dt;
       var d = dist(e, u);
-      var notice = e.adv.guard ? S.slime.guardNotice : S.slime.notice;
+      // 強い敵（オーナー 12/04「強い敵は移動してくる、攻撃を食らったらやられてしまう」）: 気づくと追ってくる。
+      //   隣に来たら構え（bossWindup 秒）、そのあと1発で倒す体当たり。押して出口の道に入っても、自分で歩いて出てくる
+      var boss = e.adv.role === 'boss';
+      var notice = boss ? S.foes.bossNotice : e.adv.guard ? S.slime.guardNotice : S.slime.notice;
       if (!m.aware && d <= notice) m.aware = true;
-      if (!m.aware && !e.adv.guard && S.slime.alert > 0 && R.enemiesOf(W.s).some(function (o) { return o !== e && W.mob[o.id] && W.mob[o.id].aware && dist(o, e) <= S.slime.alert; })) m.aware = true;   // 気づいた仲間の近くにいたら、いっしょに気づく（番をするスライムは持ち場を離れない）
+      if (!m.aware && !e.adv.guard && e.adv.kind === 'slime' && S.slime.alert > 0 && R.enemiesOf(W.s).some(function (o) { return o !== e && W.mob[o.id] && W.mob[o.id].aware && dist(o, e) <= S.slime.alert; })) m.aware = true;   // 気づいた仲間の近くにいたら、いっしょに気づく（番をするスライムは持ち場を離れない）
       if (m.aware && d > Math.max(S.slime.forget, notice)) m.aware = false;
-      var still = !!e.adv.still, atkSec = still ? S.foes.attackSec : S.slime.attackSec;
+      var still = !!e.adv.still;
+      var atkSec = boss ? S.foes.bossWindup : still ? S.foes.attackSec : S.slime.attackSec;
+      m.near = d === 1;
       if (d === 1) {   // 隣にいたら体当たり
         faceTo(e, u);
-        if (m.atk >= atkSec) { m.atk = 0; hurt(W, S, u, still ? S.foes.damage : S.slime.damage, e); u = lead(W); if (!u) return; }
+        if (m.atk >= atkSec) { m.atk = 0; hurt(W, S, u, boss ? S.foes.bossDamage : still ? S.foes.damage : S.slime.damage, e); u = lead(W); if (!u) return; }
         return;
       }
-      m.atk = Math.min(m.atk, atkSec * 0.5);   // 隣に来てから、少し間をおいて最初の体当たり
-      if (still) return;   // 押す区間の敵は歩かない
-      if (!m.aware || m.move < S.slime.stepSec) return;
+      m.atk = boss ? 0 : Math.min(m.atk, atkSec * 0.5);   // 隣に来てから、少し間をおいて最初の体当たり（強い敵は構えの秒数まるごと）
+      if (still) return;   // 動かない敵・硬い敵は歩かない
+      if (!m.aware || m.move < (boss ? S.foes.bossStepSec : S.slime.stepSec)) return;
       m.move = 0;
       if (!field) field = distField(W, S, u);
       slimeStep(W, S, e, u, field);
