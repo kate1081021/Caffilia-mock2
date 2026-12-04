@@ -16,9 +16,10 @@
  * 文字の決まり:
  *   .  地面（空き）      #  山（壁。風を止める）   F  炎（元からある。火山地帯だから）
  *   V  火山（飾り。山で囲って、風も燃え広がりも届かない所に置く。風が当たると桜吹雪が起きるため）
- *   @  はじめの場所      C  立ち直る場所（倒れたら、最後に通った C から）   G  外の終わり
+ *   @  はじめの場所      C  立ち直る場所（倒れたら、最後に通った C から）
  *   S  スライム（気づいたら追ってくる）   s  番をするスライム（ふだんは動かない）
- *   1〜9  入口・出口（doors に中身を書く。歩いて入る）
+ *   G  外の終わり（アドベンチャーモードの順番の次へ。最後なら「ここまで」）
+ *   1〜9  寄り道の入口（doors に中身を書く。歩いて入る。順番とは別）
  *   _  奈落（穴。歩いては入らない。押されて入ると落ちる。味方も）   %  崩れる壁（岩が当たると、岩といっしょに壊れる）
  *   o  岩（置きもの。通れない。風で押せる）
  *   b  動かない敵（その場から動かない。押せる）   H  硬い敵（HP が高い。動かない）   K  強い敵（最後の敵。HP が高い。動かない）
@@ -36,7 +37,7 @@
  *   区間1（x 0〜21）  風だけでスライムを倒す。火のない開けた所
  *   区間2（x 22〜39） たまたま起きる。スライムを狙うと、風の通り道に炎が入る（尾根の炎の門・炎のそばの番）
  *   区間3（x 40〜）   自分でやる。炎の門の向こうにスライムの群れ。炎を避けるので門の向こうにたまる
- *   入口1 → 区画「風・ドライヤー」。クリアしたら、ここまで
+ *   右の端の G で、この地図はおわり（アドベンチャーモードの順番の次へ。はじめは区画「風・ドライヤー」）
  *   置き方の約束（tests/adventure.js が確かめる）: 風が火山に届かない／燃え広がりが山・火山に届かない（山が火山になる新しい反応が出ないように）
  *
  * ブラウザでは グローバル変数 ADV_MAP、node では module.exports で読める。
@@ -86,7 +87,7 @@
         '...............S......Fss...............#...........S.......',
         '.........S............#.......s.........#.....S.............',
         '......................#.................#.........S.........',
-        '..@................C..........Fss....C..F...S.............1.',
+        '..@................C..........Fss....C..F...S.............G.',
         '......................#.................#......S............',
         '............S.........#.................#..........S........',
         '......................Fs.s..............#....S..............',
@@ -95,15 +96,38 @@
         '....#####.............#.................#...................',
         '....#VVV#.............#.................#...................'
       ],
-      doors: {
-        '1': { stage: 'tut:tmwglv3ntkh8', name: '風・ドライヤー', after: 'end' }
-      }
+      doors: {}
     }
   ];
+  // アドベンチャーモードの順番（オーナー 12/04「アドベンチャーモード、で作って」）。最初の画面の「アドベンチャーモード」は、この順に進む。
+  //   { map: 地図の id }   … その地図を歩く。外の終わり（G）に着くと次へ
+  //   { stage: 'tut:<id>' か 'all:<名前>', name } … 区画のステージ。クリアすると次へ（やめると、前の地図の G の上に戻る）
+  //   最後のあとは「ここまで」。開発モードの「アドベンチャーモード」で並べ替えられる（このブラウザに覚える。COURSE_KEY）
+  var COURSE = [
+    { map: 'oshi' },
+    { map: 'kazan' },
+    { stage: 'tut:tmwglv3ntkh8', name: '風・ドライヤー' }
+  ];
+  var COURSE_KEY = 'caffilia.adventure.course.v1';
+  function stepKey(st) { return st.map ? 'map:' + st.map : 'stage:' + st.stage; }
+  function stepName(st) {
+    if (st.map) { var m = find(st.map); return m ? (m.name || m.id) : st.map; }
+    return st.name || st.stage;
+  }
+  // 並べ替えた順（鍵の並び）から順番を作る。知らない鍵は飛ばす。並べ替えのあとで足したもの（鍵にないもの）は末尾に
+  function course(order) {
+    var out = [];
+    (Array.isArray(order) ? order : []).forEach(function (key) {
+      var st = COURSE.filter(function (c) { return stepKey(c) === key; })[0];
+      if (st && out.indexOf(st) < 0) out.push(st);
+    });
+    COURSE.forEach(function (c) { if (out.indexOf(c) < 0) out.push(c); });
+    return out;
+  }
   // 文字 → 地形（ルールの名前）。ここにない文字は空き
   var LEGEND = { '.': 'empty', '#': 'mountain', 'F': 'fire', 'V': 'volcano', '_': 'abyss', '%': 'crumble' };
   function find(id) { return MAPS.filter(function (m) { return m.id === id; })[0] || null; }
-  var api = { MAPS: MAPS, MAP: MAPS[0], LEGEND: LEGEND, find: find };
+  var api = { MAPS: MAPS, MAP: MAPS[0], LEGEND: LEGEND, find: find, COURSE: COURSE, COURSE_KEY: COURSE_KEY, course: course, stepKey: stepKey, stepName: stepName };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ADV_MAP = api;
 })(this);

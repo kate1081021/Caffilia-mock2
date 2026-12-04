@@ -3256,7 +3256,8 @@
       el.home.innerHTML = logo + '<div class="ex-mid">' +
         '<div class="home-list ex-menu ex-menu-big">' +
         (L.start.length ? btn('data-ex="start"', ui('exStart', 'はじめから遊ぶ'), 'primary home-stage') : '') +
-        (L.pick.length ? btn('data-ex="pick"', ui('exPick', 'ステージを選んで遊ぶ')) : '') + '</div>' +
+        (L.pick.length ? btn('data-ex="pick"', ui('exPick', 'ステージを選んで遊ぶ')) : '') +
+        (window.ADV_MAP ? btn('data-ex="adventure"', ui('exAdventure', 'アドベンチャーモード')) : '') + '</div>' +
         '<p class="ex-touch">' + esc(ui('exTouch', 'タッチでプレイ！！')) + '</p></div>';
     }
   }
@@ -3298,6 +3299,56 @@
       sec('はじめから遊ぶ の順番', 'チュートリアルの並びどおり', L.start) +
       sec('ステージを選んで遊ぶ に出すもの', 'チュートリアルと、メインステージ（どちらも一覧の並びどおり。非公開ステージは出ない）', L.pick) +
       '<div class="home-list"><button type="button" data-lu-back="1">一覧に戻る</button></div>';
+  }
+  // ---------------------------------------------------------------
+  // アドベンチャーモードの順番（開発モード。オーナー 12/04「展示はそれでいいけど、開発モードにしたらその順番入れ替えができるように」）
+  //   外の地図（adventure/map.js の MAPS）と区画のステージを進む順番。はじめの順は adventure/map.js の COURSE。
+  //   ▲▼ で入れ替えると、このブラウザに覚える（ADV_MAP.COURSE_KEY。外のページ adventure.html が読む）。共有の置き場所には書かない
+  // ---------------------------------------------------------------
+  function advOrderGet() {
+    try { return JSON.parse(window.localStorage.getItem(window.ADV_MAP.COURSE_KEY) || 'null'); } catch (e) { return null; }
+  }
+  function advCourse() { return window.ADV_MAP.course(advOrderGet()); }
+  function advOrderSet(steps) {
+    try { window.localStorage.setItem(window.ADV_MAP.COURSE_KEY, JSON.stringify(steps.map(window.ADV_MAP.stepKey))); }
+    catch (e) { window.alert('順番を覚えられませんでした（このブラウザでは残せません）'); }
+  }
+  function renderAdvCourse() {
+    var AM = window.ADV_MAP, steps = advCourse(), changed = advOrderGet() !== null;
+    var rows = steps.map(function (st, i) {
+      var miss = st.map ? !AM.find(st.map) : (app.shared.loaded && !refOk(st.stage));
+      return '<div class="home-row adv-row' + (miss ? ' missing' : '') + '">' +
+        '<b class="lu-no">' + (i + 1) + '</b>' +
+        '<span class="adv-kind ' + (st.map ? 'map' : 'stage') + '">' + (st.map ? '外の地図' : '区画') + '</span>' +
+        '<span class="home-title">' + esc(AM.stepName(st)) + (miss ? ' <small class="danger">見つかりません（読めないと、入っても外へ戻る）</small>' : '') + '</span>' +
+        '<span class="adv-how muted">' + esc(st.map ? 'G に着くと次へ' : 'クリアすると次へ') + '</span>' +
+        '<span class="adv-mv">' +
+          '<button type="button" data-advc-mv="' + i + '" data-to="' + (i - 1) + '" title="上へ"' + (i ? '' : ' disabled') + '>▲</button>' +
+          '<button type="button" data-advc-mv="' + i + '" data-to="' + (i + 1) + '" title="下へ"' + (i < steps.length - 1 ? '' : ' disabled') + '>▼</button>' +
+        '</span></div>';
+    }).join('');
+    el.home.innerHTML = '<h2>アドベンチャーモード <small>最初の画面の「アドベンチャーモード」で進む順番。▲▼ で入れ替えると、このブラウザに覚える（共有はしない）</small></h2>' +
+      '<section class="home-sec"><h3>順番 <small>' + esc(changed ? '入れ替えた順' : 'はじめの順（adventure/map.js の COURSE）') + '。最後のあとは「ここまで」</small></h3>' +
+      '<div class="home-rows">' + rows + '</div></section>' +
+      '<div class="home-list">' +
+        '<button type="button" class="primary home-new" data-advc-play="1">この順で遊ぶ</button>' +
+        '<button type="button" class="home-new" data-advc-reset="1"' + (changed ? '' : ' disabled') + '>はじめの順に戻す</button>' +
+        '<button type="button" class="home-new" data-advc-back="1">一覧に戻る</button>' +
+      '</div>';
+  }
+  function advCourseAction(b) {
+    if (b.hasAttribute('data-advc-mv')) {
+      var steps = advCourse(), from = Number(b.getAttribute('data-advc-mv')), to = Number(b.getAttribute('data-to'));
+      if (to < 0 || to >= steps.length) return;
+      var st = steps.splice(from, 1)[0]; steps.splice(to, 0, st);
+      advOrderSet(steps); renderAdvCourse(); return;
+    }
+    if (b.hasAttribute('data-advc-reset')) {
+      try { window.localStorage.removeItem(window.ADV_MAP.COURSE_KEY); } catch (e) { /* 覚えていなければ、そのまま */ }
+      renderAdvCourse(); return;
+    }
+    if (b.hasAttribute('data-advc-play')) { window.location.href = 'adventure.html'; return; }
+    if (b.hasAttribute('data-advc-back')) { app.homeView = 'list'; renderHome(); }
   }
   // ---------------------------------------------------------------
   // 設定の画面（開発モード。オーナー 11/03。archive/仕様と調査/IMPROVE_設定.md）: 画面の主な色（RGB）と、名前（自然・マップの字・魔法・シナジー）。
@@ -4461,6 +4512,7 @@
   function renderHome() {
     if (EXHIBIT) { renderExhibitHome(app.homeView); return; }
     if (app.homeView === 'lineup') { renderLineup(); return; }
+    if (app.homeView === 'adventure') { renderAdvCourse(); return; }
     if (app.homeView === 'settings') { renderSettings(); return; }
     if (app.homeView === 'chars') { renderChars(); return; }
     if (app.homeView === 'plays') { renderPlays(); return; }
@@ -4504,6 +4556,7 @@
       '<button type="button" class="home-new" data-import="1" title="ステージのファイル（.json）を選ぶと、自分のステージに入る（ネットには出ない）">ファイルから読む</button>' +
       '<input type="file" accept=".json,application/json" hidden data-import-file="1">' +
       '<button type="button" class="home-new" data-lineup="1"' + (app.shared.ok ? '' : ' disabled title="' + esc(app.shared.why || '読み込み中…') + '"') + '>展示の並び</button>' +
+      (window.ADV_MAP ? '<button type="button" class="home-new" data-advc="1" title="外の地図と区画のステージを進む順番">アドベンチャーモード</button>' : '') +
       '<button type="button" class="home-new" data-settings="1">設定</button>' +
       '<button type="button" class="home-new" data-chars="1" title="会話に出す人と、盤面に立てる絵">キャラ</button>' +
       '<button type="button" class="home-new" data-plays="1" title="' + esc(pt('homeBtnTitle')) + '">' + esc(pt('homeBtn')) + '</button></div>' +
@@ -4801,12 +4854,14 @@
     if (EXHIBIT) {   // 展示モードの最初の画面・ありがとう！・選んで遊ぶ
       var ex = b.getAttribute('data-ex'), play = b.getAttribute('data-open');   // 選んで遊ぶ: 行のタイトル（開発の一覧と同じ data-open）
       if (ex === 'start') exhibitPlay('start', exhibitLists().start, 0);
+      else if (ex === 'adventure') window.location.href = 'adventure.html';   // アドベンチャーモード（外の地図と区画を順番に。オーナー 12/04）
       else if (ex) exhibitScreen(ex);
       else if (play) exhibitPlay('pick', [play], 0);
       return;
     }
     if (b.hasAttribute('data-mv')) { moveAction(b); return; }   // ▲▼（一覧でも、展示の並びでも同じ部品）
     if (app.homeView === 'lineup') { lineupAction(b); return; }
+    if (app.homeView === 'adventure') { advCourseAction(b); return; }
     if (app.homeView === 'settings') { settingsAction(b); return; }
     if (app.homeView === 'chars') { charsAction(b); return; }
     if (app.homeView === 'plays') { playsAction(b); return; }
@@ -4814,6 +4869,7 @@
     if (b.hasAttribute('data-chars')) { openChars(); return; }
     if (b.hasAttribute('data-plays')) { app.homeView = 'plays'; renderPlays(); fetchShared().then(function () { if (app.home && app.homeView === 'plays') renderPlays(); }); return; }
     if (b.hasAttribute('data-lineup')) { app.homeView = 'lineup'; renderLineup(); return; }
+    if (b.hasAttribute('data-advc')) { app.homeView = 'adventure'; renderAdvCourse(); return; }
     if (b.hasAttribute('data-filter')) {
       app.homeFilter = b.getAttribute('data-filter');
       try { window.localStorage.setItem(FILTER_KEY, app.homeFilter); } catch (er) { /* 覚えられなくても絞れる */ }

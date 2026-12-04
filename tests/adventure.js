@@ -216,20 +216,19 @@ test('番をするスライムは、仲間に呼ばれても持ち場を離れ�
   run(W, S, 4, {});
   ok(slimeAt(W, 23, 4) && slimeAt(W, 24, 4), '番はそのまま');
 });
-test('入口に入ろうとすると、そこへは進まずに入口の印が立ち、止まる', function () {
+test('火山地帯は右の端の G でおわり（アドベンチャーモードの順番の次へ）', function () {
   var S = S0(), W = AW.build(S, KAZAN);
   place(W, 57, 7, 'right');
   R.enemiesOf(W.s).forEach(function (e) { e.adv.guard = true; });
   run(W, S, 0.05, { dir: 'right' });
-  ok(W.enter, '印'); eq(W.enter.ch, '1'); eq(W.enter.door.stage, 'tut:tmwglv3ntkh8'); eq(W.enter.key, 'kazan:1');
-  eq([AW.lead(W).x, AW.lead(W).y], [57, 7], '入口の前のまま');
+  ok(W.done, 'G に着いた'); eq([AW.lead(W).x, AW.lead(W).y], [58, 7]);
   var t = W.t; run(W, S, 1, {}); eq(W.t, t, '止まっている');
 });
 
 console.log('\n■ 地図の一覧・入口・仲間');
 // 試しの地図（テストの中だけ。一覧に足して、終わったら外す）
 var T1 = { id: 'tA', name: '試しA', party: ['wind'], rows: ['@...1', '....2'], doors: { '1': { stage: 'tut:tut1', after: { map: 'tB', at: '3' } }, '2': { to: { map: 'tB', at: 'start' } } } };
-var T2 = { id: 'tB', name: '試しB', party: ['wind', 'fire'], rows: ['@..3.', '.....'], doors: { '3': { stage: 'all:どこか' } } };
+var T2 = { id: 'tB', name: '試しB', party: ['wind', 'fire'], rows: ['@..3.', '....4'], doors: { '3': { stage: 'all:どこか' }, '4': { stage: 'all:おわり', after: 'end' } } };
 function withMaps(fn) { AM.MAPS.push(T1, T2); try { fn(); } finally { AM.MAPS.splice(AM.MAPS.indexOf(T1), 2); } }
 test('地図の入口: 区画のステージは tut: か all:、行き先の地図はある、行の長さがそろう', function () {
   AM.MAPS.forEach(function (m) {
@@ -257,17 +256,20 @@ test('区画へ行く前に控え、クリアして戻ると after の地図の�
     eq(W2.party.map(function (p) { return p.magic; }), ['wind', 'fire'], 'この地図の仲間');
   });
 });
-test('やめて戻ると、同じ地図の入口の前から続き（倒したスライムはそのまま）。クリアで after: end ならここまで', function () {
-  var S = S0(), W = AW.build(S, KAZAN);
-  place(W, 7, 5, 'right'); run(W, S, 0.05, { shoot: true }); eq(W.kills, 1);
-  place(W, 57, 7, 'right'); R.enemiesOf(W.s).forEach(function (e) { e.adv.guard = true; });
-  run(W, S, 0.5, { dir: 'right' });
-  ok(W.enter);
-  var trip = JSON.parse(JSON.stringify({ world: AW.save(W), ch: '1' }));
-  var W2 = AW.back(S, trip, 'leave');
-  eq(W2.mapId, 'kazan'); eq([AW.lead(W2).x, AW.lead(W2).y], [57, 7]); eq(W2.kills, 1); ok(!slimeAt(W2, 9, 5) && !slimeAt(W2, 10, 5)); ok(!W2.done && !W2.enter);
-  var W3 = AW.back(S, trip, 'clear');
-  ok(W3.done, 'after: end ならここまで'); ok(W3.cleared['kazan:1']);
+test('やめて戻ると、同じ地図の入口の前から続き。クリアで after なしなら入口の前、after: end ならここまで', function () {
+  withMaps(function () {
+    var S = S0(), W = AW.build(S, AM.find('tB'));
+    W.kills = 3;
+    place(W, 2, 0, 'right'); run(W, S, 0.05, { dir: 'right' });
+    ok(W.enter && W.enter.ch === '3');
+    var trip = JSON.parse(JSON.stringify({ world: AW.save(W), ch: '3' }));
+    var W2 = AW.back(S, trip, 'leave');
+    eq(W2.mapId, 'tB'); eq([AW.lead(W2).x, AW.lead(W2).y], [2, 0]); eq(W2.kills, 3); ok(!W2.done && !W2.enter);
+    var W3 = AW.back(S, trip, 'clear');
+    ok(!W3.done, 'after なしは入口の前'); ok(W3.cleared['tB:3']); eq([AW.lead(W3).x, AW.lead(W3).y], [2, 0]);
+    var W4 = AW.back(S, { world: trip.world, ch: '4' }, 'clear');
+    ok(W4.done && W4.finished, 'after: end ならここまで（順番の次へは進まない）'); ok(W4.cleared['tB:4']);
+  });
 });
 test('区画を通らない出口（to）は、travel でほかの地図のはじめへ', function () {
   withMaps(function () {
@@ -289,6 +291,44 @@ test('仲間を切り替えると、同じ場所・同じ向きで次の魔法�
     AW.switchMember(W, S, 1); eq(AW.lead(W).magic, 'wind'); eq(AW.lead(W).hp, 3);
     var W1 = AW.build(S, KAZAN); ok(!AW.switchMember(W1, S, 1), '1人なら切り替えない');
   });
+});
+
+console.log('\n■ アドベンチャーモードの順番');
+test('はじめの順番: 風で押す → 火山地帯 → 区画「風・ドライヤー」。地図はどれもある', function () {
+  eq(AM.course(null).map(AM.stepKey), ['map:oshi', 'map:kazan', 'stage:tut:tmwglv3ntkh8']);
+  AM.COURSE.forEach(function (st) { if (st.map) ok(AM.find(st.map), st.map); else ok(/^(tut|all):.+/.test(st.stage), st.stage); });
+  eq(AM.stepName(AM.COURSE[1]), '火山地帯'); eq(AM.stepName(AM.COURSE[2]), '風・ドライヤー');
+});
+test('並べ替えた順: 知らない鍵は飛ばし、入っていないもの（あとから足したもの）は末尾', function () {
+  eq(AM.course(['stage:tut:tmwglv3ntkh8', 'map:nai', 'map:kazan']).map(AM.stepKey), ['stage:tut:tmwglv3ntkh8', 'map:kazan', 'map:oshi']);
+  eq(AM.course(['map:kazan', 'map:kazan']).map(AM.stepKey), ['map:kazan', 'map:oshi', 'stage:tut:tmwglv3ntkh8']);
+});
+test('G に着くと順番の次の地図へ（倒した数・仲間の HP を持っていく）。区画なら控えて区画へ、最後のあとはここまで', function () {
+  var S = S0(), C = AM.course(null);
+  var r0 = AW.stepAt(S, C, 0, null); eq(r0.kind, 'map'); eq(r0.world.mapId, 'oshi'); eq(r0.world.step, 0);
+  var W = r0.world; W.kills = 4; AW.lead(W).hp = 2; W.done = true;
+  var r1 = AW.nextStep(W, S, C); eq(r1.kind, 'map'); eq(r1.world.mapId, 'kazan'); eq(r1.world.step, 1); eq(r1.world.kills, 4); eq(AW.lead(r1.world).hp, 2);
+  var r2 = AW.nextStep(r1.world, S, C); eq(r2.kind, 'stage'); eq(r2.stage, 'tut:tmwglv3ntkh8'); eq(r2.step, 2); eq(r2.name, '風・ドライヤー');
+  var trip = JSON.parse(JSON.stringify({ world: AW.save(r2.world), step: r2.step }));
+  var back = AW.backStep(S, C, trip, 'clear'); eq(back.kind, 'end'); ok(back.world.done); eq(back.world.mapId, 'kazan'); eq(back.world.kills, 4);
+  var left = AW.backStep(S, C, trip, 'leave'); eq(left.kind, 'map'); eq(left.world.mapId, 'kazan'); ok(!left.world.done);
+});
+test('入れ替えた順でも進める: 区画が最初・区画が続く・地図が最後', function () {
+  var S = S0(), C = AM.course(['stage:tut:tmwglv3ntkh8', 'map:kazan', 'map:oshi']);
+  var r0 = AW.stepAt(S, C, 0, null); eq(r0.kind, 'stage'); eq(r0.world, null);
+  var trip = JSON.parse(JSON.stringify({ world: null, step: 0 }));
+  eq(AW.backStep(S, C, trip, 'leave').kind, 'title', '外がなければ最初の画面へ');
+  var r1 = AW.backStep(S, C, trip, 'clear'); eq(r1.kind, 'map'); eq(r1.world.mapId, 'kazan'); eq(r1.world.step, 1);
+  r1.world.done = true;
+  var r2 = AW.nextStep(r1.world, S, C); eq(r2.world.mapId, 'oshi');
+  r2.world.done = true;
+  var r3 = AW.nextStep(r2.world, S, C); eq(r3.kind, 'end'); ok(r3.world.done);
+  var C2 = [{ stage: 'tut:a' }, { stage: 'tut:b' }];
+  var s1 = AW.backStep(S, C2, { world: null, step: 0 }, 'clear'); eq(s1.kind, 'stage'); eq(s1.stage, 'tut:b'); eq(s1.step, 1);
+});
+test('順番の外の地図（#map= で開いた など）は、G でここまで', function () {
+  var S = S0(), W = AW.build(S, KAZAN); eq(W.step, -1);
+  W.done = true; eq(AW.nextStep(W, S, AM.course(null)).kind, 'end');
 });
 
 console.log('\n■ 風で押す（oshi）');

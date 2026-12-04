@@ -6,6 +6,8 @@
  *   マスの見た目は、波が届くまで前の地形のまま描く（ルールの状態はもう先にある）。
  *   入口（地図の 1〜9）に入ると、今の外を控えて区画のページ（index.html?stage=…&back=adventure.html）へ行く。
  *   区画でクリアするか、やめると、adventure.html?result=clear／leave で戻ってくる（オーナー 12/04）。
+ *   アドベンチャーモード（オーナー 12/04）: 地図と区画を順番（ADV_MAP.course）に進む。地図は G に着くと次へ、区画はクリアすると次へ。
+ *   順番は開発モードで並べ替えられ、このブラウザに覚える（ADV_MAP.COURSE_KEY）。
  */
 (function () {
   'use strict';
@@ -20,23 +22,42 @@
   function saveS() { try { localStorage.setItem(AS.STORE_KEY, JSON.stringify(AS.diff(S))); } catch (e) { /* 覚えられなくても遊べる */ } }
   var S = loadS();
 
-  // ---- どの地図から始めるか（オーナー 12/04: 外は区画のステージ同士をつなぐ地図）
-  //   区画から戻ってきた（?result=clear か leave）: 区画へ行く前に控えた外（TRIP_KEY）の続きから。クリアなら入口の after へ
-  //   #map=<id>: その地図のはじめから（地図を作って試すとき）。どちらでもなければ、一覧の最初の地図から
+  // ---- どこから始めるか（オーナー 12/04: 外は区画のステージ同士をつなぐ地図。アドベンチャーモードは順番に進む）
+  //   区画から戻ってきた（?result=clear か leave）: 区画へ行く前に控えた外（TRIP_KEY）の続きから
+  //     順番の区画（trip.step）: クリアなら順番の次へ、やめたら前の地図の G の上から。寄り道の入口（trip.ch）: 入口の after へ
+  //   #map=<id>: その地図のはじめから（地図を作って試すとき）。どちらでもなければ、順番の最初から
   var TRIP_KEY = 'caffilia.adventure.trip.v1';
   var MAPS = window.ADV_MAP;
+  function course() {
+    var order = null;
+    try { order = JSON.parse(localStorage.getItem(MAPS.COURSE_KEY) || 'null'); } catch (e) { order = null; }
+    return MAPS.course(order);
+  }
+  function courseIndex(mapId) { var c = course(); for (var i = 0; i < c.length; i++) if (c[i].map === mapId) return i; return -1; }
+  function buildMap(map) { return AW.build(S, map, { step: courseIndex(map.id) }); }
+  var pending = null;   // 始めてすぐ区画へ行く（順番の最初が区画・区画が続く）
+  // 順番の一歩（AW.stepAt などの答え）→ 世界。区画なら pending に置いて、今の外（なければ一覧の最初の地図）を描いておく
+  function worldOf(r) {
+    if (r.kind === 'map') return r.world;
+    if (r.kind === 'stage') { pending = r; return r.world || AW.build(S, MAPS.MAPS[0]); }
+    if (r.kind === 'title') { pending = r; return AW.build(S, MAPS.MAPS[0]); }
+    var w = r.world || AW.build(S, MAPS.MAPS[0]);   // ここまで
+    w.done = true; w.finished = true;
+    return w;
+  }
   function firstWorld() {
     var q = null, trip = null;
     try { q = new URLSearchParams(location.search || '').get('result'); } catch (e) { q = null; }
     try { trip = JSON.parse(localStorage.getItem(TRIP_KEY) || 'null'); } catch (e) { trip = null; }
     if (q) {
       try { localStorage.removeItem(TRIP_KEY); history.replaceState(null, '', location.pathname + location.hash); } catch (e) { /* そのままでも遊べる */ }
+      if (trip && typeof trip.step === 'number') return worldOf(AW.backStep(S, course(), trip, q));
       var back = trip ? AW.back(S, trip, q) : null;
       if (back) return back;
     }
     var m = /(?:^|[#&])map=([A-Za-z0-9_\-]+)/.exec(location.hash || '');
-    var map = (m && MAPS.find(m[1])) || MAPS.MAPS[0];
-    return AW.build(S, map);
+    if (m && MAPS.find(m[1])) return buildMap(MAPS.find(m[1]));
+    return worldOf(AW.stepAt(S, course(), 0, null));
   }
   var W = firstWorld();
 
@@ -58,6 +79,7 @@
   var nums = [];              // ダメージの数字
   var ghosts = [];            // 倒れたユニット（波が届くまで描いて、はじける）
   var shake = { t0: -9, amp: 0 };
+  var labels = [];            // このフレームの入口の名前（マスを描いたあとで書く）
   var logs = [];
   var awareWas = {};
   var cam = { x: 0, y: 0, ready: false };
@@ -190,7 +212,7 @@
     msel.addEventListener('change', function () {
       var m = MAPS.find(msel.value); if (!m) return;
       try { history.replaceState(null, '', location.pathname + location.search + '#map=' + m.id); } catch (e) { /* そのままでも切り替わる */ }
-      setWorld(AW.build(S, m));
+      setWorld(buildMap(m));
     });
     mctl.appendChild(msel); mrow.appendChild(mctl); ms.appendChild(mrow); body.appendChild(ms);
     var group = null, sec = null;
@@ -245,10 +267,17 @@
     document.getElementById('end').hidden = true;
     banner = { text: W.map.name || W.mapId, t0: ft };
   }
-  // 最初から: 今の地図のはじめから（仲間・倒した数も最初から）
-  function restart() { setWorld(AW.build(S, W.map)); }
+  // 最初から（設定パネル）: 今の地図のはじめから（仲間・倒した数も最初から）
+  function restart() { setWorld(AW.build(S, W.map, { step: W.step })); }
+  // もう一度（ここまでの札）: アドベンチャーモードの順番の最初から
+  function again() {
+    try { history.replaceState(null, '', location.pathname); } catch (e) { /* そのままでも遊べる */ }
+    var r = AW.stepAt(S, course(), 0, null);
+    if (r.kind === 'map') setWorld(r.world); else follow(r);
+  }
   var banner = { text: W.map.name || W.mapId, t0: 0 }, leaving = null;
-  document.getElementById('again').addEventListener('click', restart);
+  document.getElementById('again').addEventListener('click', again);
+  document.getElementById('to-title').addEventListener('click', function () { location.href = 'index.html'; });
 
   // ---- 描く
   var GROUND = '#5a4840', GROUND2 = '#4d3d36';
@@ -373,7 +402,9 @@
     }
     var door = AW.doorAt(W, x, y);
     if (door) drawDoor(door, px, py, c);
-    if (W.goal.some(function (m) { return m[0] === x && m[1] === y; })) {
+    var nx = W.goal.some(function (m) { return m[0] === x && m[1] === y; }) && W.step >= 0 ? course()[W.step + 1] : null;
+    if (nx) drawDoor({ x: x, y: y, ch: 'G', def: nx.map ? { name: MAPS.stepName(nx), to: { map: nx.map } } : { name: MAPS.stepName(nx), stage: nx.stage } }, px, py, c);
+    else if (W.goal.some(function (m) { return m[0] === x && m[1] === y; })) {
       g.fillStyle = '#d9c9a3'; g.fillRect(px + c * 0.28, py + c * 0.12, c * 0.06, c * 0.8);
       g.fillStyle = '#7dd3fc';
       g.beginPath(); g.moveTo(px + c * 0.34, py + c * 0.14); g.lineTo(px + c * (0.8 + 0.04 * Math.sin(ft * 5)), py + c * 0.26); g.lineTo(px + c * 0.34, py + c * 0.4); g.fill();
@@ -391,9 +422,7 @@
     var me = AW.lead(W);
     var name = d.def.name || (d.def.to && MAPS.find(d.def.to.map) && MAPS.find(d.def.to.map).name) || '';
     if (name && me && Math.abs(me.x - d.x) + Math.abs(me.y - d.y) <= 3) {
-      g.font = 'bold ' + Math.max(12, Math.round(c * 0.3)) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'bottom';
-      g.lineWidth = 4; g.strokeStyle = 'rgba(0,0,0,0.75)'; g.fillStyle = done ? '#ffe08a' : '#fff';
-      g.strokeText(name, px + c / 2, py - 2); g.fillText(name, px + c / 2, py - 2);
+      labels.push({ text: name, px: px, py: py, c: c, gold: done });   // 名前はマスをすべて描いたあとで（下の行に隠れないように）
     }
   }
   function drawSlime(u, x, y, c, flash) {
@@ -626,6 +655,14 @@
       g.strokeText(n.text, nx, ny); g.fillText(n.text, nx, ny);
       return true;
     });
+    // 入口の名前: 上に入らない（画面の上の端）ときは門の下に
+    labels.forEach(function (l) {
+      var fs = Math.max(12, Math.round(l.c * 0.3)), below = l.py - fs < 4, ty = below ? l.py + l.c + 2 : l.py - 2;
+      g.font = 'bold ' + fs + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = below ? 'top' : 'bottom';
+      g.lineWidth = 4; g.strokeStyle = 'rgba(0,0,0,0.75)'; g.fillStyle = l.gold ? '#ffe08a' : '#fff';
+      g.strokeText(l.text, l.px + l.c / 2, ty); g.fillText(l.text, l.px + l.c / 2, ty);
+    });
+    labels = [];
     // 当たったとき、画面のふちを赤く
     var hurt = fx.filter(function (f) { return f.type === 'hurt' && ft >= f.t0; })[0];
     if (hurt) { g.fillStyle = 'rgba(255,0,0,' + (0.25 * (1 - (ft - hurt.t0) / 0.3)) + ')'; g.fillRect(0, 0, vw, vh); }
@@ -676,6 +713,20 @@
     } else if (d.to) setWorld(AW.travel(W, S, d.to));
     else W.enter = null;   // 中身のない入口は、ただの地面と同じ
   }
+  // 順番の次へ（G に着いた・始めてすぐ区画）: 地図ならその地図へ、区画なら今の外を控えて区画のページへ、最後のあとは「ここまで」
+  function follow(r) {
+    if (leaving) return;
+    if (r.kind === 'map') { setWorld(r.world); return; }
+    if (r.kind === 'title') { location.href = 'index.html'; return; }
+    if (r.kind === 'stage') {
+      try { localStorage.setItem(TRIP_KEY, JSON.stringify({ world: r.world ? AW.save(r.world) : null, step: r.step })); } catch (e) { /* 控えられなくても区画へは行ける */ }
+      leaving = { t0: ft, name: r.name || '' };
+      var url = 'index.html?stage=' + encodeURIComponent(r.stage) + '&back=adventure.html';
+      setTimeout(function () { location.href = url; }, 600);
+      return;
+    }
+    W.finished = true;   // ここまで
+  }
 
   // ---- ループ
   var lastT = performance.now(), logEl = document.getElementById('log');
@@ -691,7 +742,9 @@
     W.out.forEach(ingest); W.out = [];
     draw(paused ? 0 : dt);
     if (S.view.log) { logEl.hidden = false; logEl.textContent = logs.slice(-10).join('\n'); } else logEl.hidden = true;
-    if (W.done && document.getElementById('end').hidden) {
+    if (pending) { var pr = pending; pending = null; follow(pr); }
+    if (W.done && !W.finished && !W.advanced) { W.advanced = true; follow(AW.nextStep(W, S, course())); }
+    if (W.finished && document.getElementById('end').hidden) {
       document.getElementById('end-kills').textContent = String(W.kills);
       document.getElementById('end').hidden = false;
     }
@@ -699,5 +752,5 @@
   }
   requestAnimationFrame(frame);
 
-  window.ADV_DEBUG = { get W() { return W; }, get S() { return S; }, restart: restart };
+  window.ADV_DEBUG = { get W() { return W; }, get S() { return S; }, restart: restart, again: again, course: course };
 })();

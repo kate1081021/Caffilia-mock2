@@ -23,7 +23,8 @@
   function dist(a, b) { return Math.abs(a.x - b.x) + Math.abs(a.y - b.y); }
 
   // 地図 → 世界
-  //   opts: { at: 着く所（'start'・入口の文字・[x, y]）, party: 前の地図から来た仲間（HP を引き継ぐ）, active, cleared, kills, falls }
+  //   opts: { at: 着く所（'start'・入口の文字・[x, y]）, party: 前の地図から来た仲間（HP を引き継ぐ）, active, cleared, kills, falls,
+  //           step: アドベンチャーモードの順番の何番目か（-1 なら順番の外。G に着いたら、ここまで） }
   function build(S, map, opts) {
     map = map || M.MAP;
     opts = opts || {};
@@ -63,6 +64,7 @@
       mob: {},                // スライムごとの外の動き { move, atk, aware, guard }
       clock: { acc: {}, age: {} },
       out: [], kills: opts.kills || 0, falls: opts.falls || 0, done: false, enter: null,
+      step: typeof opts.step === 'number' ? opts.step : -1,
       cleared: opts.cleared || {},   // クリアした入口（'地図の id:入口の文字'）
       S: S
     };
@@ -225,7 +227,7 @@
   function save(W) {
     syncParty(W);
     return JSON.parse(JSON.stringify({ mapId: W.mapId, s: W.s, checkpoint: W.checkpoint, party: W.party, active: W.active, unitId: W.unitId,
-      cleared: W.cleared, kills: W.kills, falls: W.falls }));
+      cleared: W.cleared, kills: W.kills, falls: W.falls, step: W.step }));
   }
   function load(S, data) {
     var map = M.find(data && data.mapId);
@@ -233,6 +235,7 @@
     var W = build(S, map);
     W.s = data.s; W.checkpoint = data.checkpoint; W.party = data.party; W.active = data.active; W.unitId = data.unitId;
     W.cleared = data.cleared || {}; W.kills = data.kills || 0; W.falls = data.falls || 0;
+    W.step = typeof data.step === 'number' ? data.step : -1;
     if (!lead(W)) revive(W, S);
     return W;
   }
@@ -252,9 +255,38 @@
     if (!d || result !== 'clear') return W;
     W.cleared[doorKey(W, d)] = true;
     var after = d.def.after;
-    if (after === 'end') { W.done = true; return W; }
+    if (after === 'end') { W.done = true; W.finished = true; return W; }   // finished: 順番の次へは進まず、ここまで
     if (after && after.map) return travel(W, S, after);
     return W;
+  }
+
+  // ---- アドベンチャーモードの順番（course は ADV_MAP.course(並べ替えた順) の結果）
+  //   順番の i 番目へ進む。W は今の外（区画が最初のときは null）。返すもの:
+  //     { kind: 'map', world }                … 地図。仲間の HP・倒した数・クリアした入口を持っていく
+  //     { kind: 'stage', stage, name, step, world } … 区画のステージ（画面が外を控えて区画のページへ）
+  //     { kind: 'end', world }                … 順番の最後のあと（ここまで）
+  function stepAt(S, course, i, W) {
+    var st = course[i];
+    if (!st) { if (W) W.done = true; return { kind: 'end', world: W }; }
+    if (st.map) {
+      var map = M.find(st.map);
+      if (!map) return stepAt(S, course, i + 1, W);   // ない地図は飛ばす
+      if (W) syncParty(W);
+      return { kind: 'map', world: build(S, map, W ? { party: W.party, active: W.active, cleared: W.cleared, kills: W.kills, falls: W.falls, step: i } : { step: i }) };
+    }
+    return { kind: 'stage', stage: st.stage, name: st.name || '', step: i, world: W };
+  }
+  // 外の終わり（G）に着いた: 順番の次へ。順番の外の地図（step が -1。#map= で開いた・順番から外れた）は、ここまで
+  function nextStep(W, S, course) {
+    if (W.step < 0) { W.done = true; return { kind: 'end', world: W }; }
+    return stepAt(S, course, W.step + 1, W);
+  }
+  // 順番の区画から戻ってきた: trip = { world: save(W) か null, step: その区画の番 }
+  //   クリア: 次へ。やめた: 前の地図の G の上から（外がなければ { kind: 'title' }。最初の画面へ）
+  function backStep(S, course, trip, result) {
+    var W = trip && trip.world ? load(S, trip.world) : null;
+    if (result === 'clear') return stepAt(S, course, trip.step + 1, W);
+    return W ? { kind: 'map', world: W } : { kind: 'title' };
   }
 
   // ---- スライム
@@ -388,7 +420,7 @@
     clock(W, S, dt);
   }
 
-  var api = { build: build, update: update, take: take, lead: lead, walk: walk, shoot: shoot, switchMember: switchMember, save: save, load: load, travel: travel, back: back, syncParty: syncParty, doorAt: doorAt, clock: clock, slimes: slimes, distField: distField, HOT: HOT };
+  var api = { build: build, update: update, take: take, lead: lead, walk: walk, shoot: shoot, switchMember: switchMember, save: save, load: load, travel: travel, back: back, stepAt: stepAt, nextStep: nextStep, backStep: backStep, syncParty: syncParty, doorAt: doorAt, clock: clock, slimes: slimes, distField: distField, HOT: HOT };
   if (NODE) module.exports = api;
   else root.ADV_WORLD = api;
 })(this);

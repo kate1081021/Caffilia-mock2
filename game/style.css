@@ -1137,6 +1137,16 @@ html.mode-exhibit .home.ex-pick-view { max-width: 900px; }
 /* 展示の並びの行: 一覧と同じ行（.home-row）の頭に、つかむ所（≡）と番号を足す（オーナー 11/12） */
 .home-row.lu-row { grid-template-columns: 3.6em 7.5em minmax(0, 1fr) 10em 3.5em 9.5em; }
 .lu-row.missing .home-title { color: var(--muted); text-decoration: line-through; }
+/* アドベンチャーモードの順番（開発モード。オーナー 12/04） */
+.home-row.adv-row { grid-template-columns: 2.4em 6em minmax(0, 1fr) 10em auto; }
+.adv-row.missing .home-title { color: var(--muted); }
+.adv-row small.danger { color: #b91c1c; font-size: 12px; }
+.adv-kind { justify-self: start; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: bold; color: #fff; }
+.adv-kind.map { background: #7a5c3e; }
+.adv-kind.stage { background: #2f6fb3; }
+.adv-how { font-size: 13px; }
+.adv-mv { display: flex; gap: 4px; }
+.adv-mv button { min-width: 40px; min-height: 36px; }
 .lu-row small.danger { color: #b91c1c; font-size: 12px; }
 .lu-no { min-width: 1.2em; text-align: center; color: var(--muted); }
 .lu-grip { cursor: grab; touch-action: none; user-select: none; font-size: 20px; line-height: 1; padding: 4px 6px; color: var(--muted); }
