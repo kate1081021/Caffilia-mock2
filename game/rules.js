@@ -48,7 +48,9 @@
     tornado:   { name: '竜巻',     label: '竜', passable: false },   // 【新案】つむじ風に風で2×2に育つ
     breeze:    { name: '風',       label: '風', passable: true  },   // 【新案・試し】風の形（2マス）に残る風。ターン終了で消える
     gale:      { name: '強風',     label: '嵐', passable: true  },   // 【育つ】風の残るマスにもう一度風で、そこから奥へ吹く強い風。ターン終了でやむ
-    firewhirl: { name: '火の渦',   label: '渦', passable: false }    // 【新案・試し】風に火で2×2。水でセンタクキ。ターン終了で解けて炎
+    firewhirl: { name: '火の渦',   label: '渦', passable: false },   // 【新案・試し】風に火で2×2。水でセンタクキ。ターン終了で解けて炎
+    crumble:   { name: '崩れる壁', label: '崩', passable: false },   // 岩が当たると、岩といっしょに壊れて空きになる。風・魔法では壊れない。風を止める（オーナー 12/04）
+    abyss:     { name: '奈落',     label: '穴', passable: false }    // 穴が空いているだけ。歩いては入らない。押されて入ると落ちる（味方も）。風は上を吹き抜ける（オーナー 12/04）
   };
   var TILES = Object.keys(TILE_INFO);
 
@@ -80,8 +82,17 @@
 
   // 【育つ】燃える植物（森・草むら）と、燃えて強い炎になる植物（今は森だけ）
   function isPlant(t) { return t === 'forest' || t === 'thicket'; }
+  // 村は燃える（木でできていて、森と同じく火が点くと燃える。オーナー 11/03）。燃えた村は壊れ、そのマスは炎になる
+  function isVillage(o) { return !!o && o.side === 'object' && o.kind === 'village'; }
+  function burnVillage(s, o, ctx) { addHit(ctx, o, o.hp, 'burn', [o.x, o.y]); setTile(s, o.x, o.y, 'fire'); }
   // 【育つ】吹いている風（風・強風）
   function isWind(t) { return t === 'breeze' || t === 'gale'; }
+  // 空気の中のもの・すぐ消える跡（吹いている風・強風・花びら）。地面に置かれた自然ではないので、
+  //   置く魔法（草・土・山・旋風）・流れる水・川は、空きと同じく扱う（風と花びらは、置いた自然や水に入れ替わる）。
+  //   前はマスがふさがっていて何も起きず（水は「風で止まった」）、同じターンに風より先に撃つか後に撃つかで結果が変わっていた（11/03）。
+  //   火を入れると火の渦になる・花びらは燃えない、は今までどおり
+  function isAiry(t) { return t === 'breeze' || t === 'gale' || t === 'petals'; }
+  var PLACE_OVER_AIR = { grass: true, earth: true, mount: true, senpu: true };
   function burnsStrong(t) { return t === 'forest' || (t === 'thicket' && B.fire.plantStrong); }   // 【育つ】plantStrong で草むらも強い炎
 
   // 燃え広がりを止めるマス
@@ -99,9 +110,11 @@
   };
   var MISSIONS = Object.keys(MISSION_INFO);
   // 置きもの。fixed: 風で押されない・引き寄せられない
+  //   solid: 魔法でダメージを受けない（壊れるのは、押しの組み合わせ PUSH_TABLE で決まったときだけ）
   var OBJECT_INFO = {
     village: { name: '村',   fixed: true },
-    wagon:   { name: 'トロッコ', fixed: false }
+    wagon:   { name: 'トロッコ', fixed: false },
+    rock:    { name: '岩',   fixed: false, solid: true }   // 通れない。風で押せる。スライムをつぶす・崩れる壁と両方壊れる（オーナー 12/04）
   };
 
 
@@ -199,13 +212,20 @@
 
   // 【一斉】ターンの形（IMPROVE_simul）。'simul' のとき、味方の手番は「移動 → 向き → 構える」。
   //   構え（u.stance = { n }）はまだ起きず、味方の予告として盤面に出る。ターンの終わり（敵の発動の前）に、構えた順に発動する。
-  //   構える味方（チュートリアル）の構えは、いつも最後。そのターンのうちなら構え直せる（移動は戻らない）。構えた順は並べ替えられる
+  //   構える味方（チュートリアル）の構えは、ステージで決めた番（なければ最後）。そのターンのうちなら構え直せる（移動は戻らない）。構えた順は並べ替えられる
   function simulOn() { return B.turnMode === 'simul'; }
-  // 発動する順の味方: 構えた味方（n の小さい順）→ 構える味方（いつも最後）
+  // 発動する順の味方: 構えた味方（n の小さい順）に、構える味方を差しこむ。
+  //   構える味方は、ステージで番（fireAt。1から）を決めていればその番、なければ最後（オーナー 11/15「この順番、ステージごとに変えられるように」）。
+  //   番が並ぶ人数より大きいときは最後。番の小さい構える味方から順に差しこむ
   function stanceList(s) {
-    var mine = alliesOf(s).filter(function (a) { return !a.npc && a.stance; }).sort(function (a, b) { return a.stance.n - b.stance.n; });
-    return mine.concat(alliesOf(s).filter(function (a) { return a.npc && a.intent; }));
+    var list = alliesOf(s).filter(function (a) { return !a.npc && a.stance; }).sort(function (a, b) { return a.stance.n - b.stance.n; });
+    var npcs = alliesOf(s).filter(function (a) { return a.npc && a.intent; });
+    npcs.filter(function (a) { return a.fireAt; }).sort(function (a, b) { return a.fireAt - b.fireAt; })
+      .forEach(function (a) { list.splice(Math.min(a.fireAt - 1, list.length), 0, a); });
+    return list.concat(npcs.filter(function (a) { return !a.fireAt; }));
   }
+  // 構える味方の発動の番（1から。0 か無しは最後）
+  function validFireAt(v) { return v === undefined || v === 0 || (typeof v === 'number' && v >= 1 && v <= 9 && v % 1 === 0); }
   // 発動の順番（1から）。構えていなければ 0
   function stanceOrder(s, id) {
     var list = stanceList(s);
@@ -299,6 +319,7 @@
   function unitConf(u) {
     var c = u.side === 'ally' ? B.ally : u.side === 'enemy' ? B.enemy : { hp: B.mission[u.kind].hp, power: 0, move: 0 };
     if (u.hpBase) c = { hp: u.hpBase, power: c.power, move: c.move };   // 展示ステージ③: シナリオで決めたHP（ボスは大きく、取り巻きは1）
+    if (u.pace === 'one') c = { hp: c.hp, power: c.power, move: 1 };     // 歩み「1マス」
     return c;
   }
   function makeUnit(s, side, magic, x, y, facing) {
@@ -339,8 +360,31 @@
     //   突進 ＝ 人は無視して一番近い村へ走る（1ターンに enemy.rushMove マス）。魔法は撃たない。走り終えて村の隣なら体当たりで村を壊す（チュートリアル②）
     //   ボス ＝ 大きい体。1ターンに1マス、向いている方（味方の側）へ進み、体の前の数列に一撃を予告する。ふさがれていたら進まない（展示ステージ③）
     //   浮く ＝ 地形に関係なく、風の人へまっすぐ進む（1ターンに stage3.minionMove マス。ユニットのいるマスには入らない）。風の人の隣に来たら体当たりを予告する（展示ステージ③）
-    stand: { move: '動いて撃つ', still: '動かない', march: '1マスずつ進む', rush: '突進（村へ走る）', boss: 'ボス（前へ進み、一撃）', float: '浮く（風の人へまっすぐ）' }
+    stand: { move: '動いて撃つ', still: '動かない', march: '1マスずつ進む', rush: '突進（村へ走る）', boss: 'ボス（前へ進み、一撃）', float: '浮く（風の人へまっすぐ）' },
+    // 気づく範囲（オーナー 11/28「自分の半径数マスから近づいたときのみ動くようにすれば、あまりずれない」）:
+    //   「動いて撃つ」敵は、自分から縦横の歩数でこのマス数以内に味方がいるときだけ動く。外にいるときは、その場で今の向きに撃つ（吐き続ける）
+    wake: { off: 'いつも', r2: '半径2', r3: '半径3', r4: '半径4', r5: '半径5', r6: '半径6' },
+    // 歩み: 1ターンに動けるマス数（ふつうは enemy.move）
+    pace: { normal: 'ふつう', one: '1マス' }
   };
+  function wakeRange(u) { var m = /^r(\d+)$/.exec(u.wake || ''); return m ? Number(m[1]) : 0; }
+  // 気づく範囲の中に味方がいるか（範囲を持たない敵は、いつも気づいている）
+  function awake(s, e) {
+    var r = wakeRange(e);
+    if (!r) return true;
+    return alliesOf(s).some(function (a) {
+      return !hidden(s, a, e) && bodyCells(e).some(function (c) { return Math.abs(c[0] - a.x) + Math.abs(c[1] - a.y) <= r; });
+    });
+  }
+  // 気づく範囲のマス（画面の色に使う）
+  function wakeCells(s, e) {
+    var r = wakeRange(e), out = [];
+    if (!r) return out;
+    for (var y = 0; y < rowsOf(s); y++) for (var x = 0; x < s.size; x++) {
+      if (bodyCells(e).some(function (c) { return Math.abs(c[0] - x) + Math.abs(c[1] - y) <= r; })) out.push([x, y]);
+    }
+    return out;
+  }
   var PERSONA_FIELDS = Object.keys(PERSONA);
   // 「危ない所も避ける」敵が避けるマス
   var DANGER = { fire: true, smallfire: true, mud: true, lava: true, firewhirl: true };
@@ -361,17 +405,18 @@
   function addEnemy(s, magic, x, y, facing) { var u = makeUnit(s, 'enemy', magic || B.enemy.defaultMagic, x, y, facing); s.units.push(u); return u; }
   function addObject(s, kind, x, y) {
     s.seq = (s.seq || 0) + 1;
-    var hpMax = B.mission[kind].hp;
+    var hpMax = (B.mission[kind] || { hp: 1 }).hp;   // 岩（solid）は HP を使わない
     var u = { id: 'O' + s.seq, side: 'object', kind: kind, magic: null, hp: hpMax, maxHp: hpMax, power: 0, move: 0,
       x: x, y: y, facing: 'up', stuck: false, acted: false, burn: 0 };
     s.units.push(u);
     return u;
   }
   function isFixed(u) { return u.side === 'object' && OBJECT_INFO[u.kind].fixed; }
+  function isSolid(u) { return u.side === 'object' && !!OBJECT_INFO[u.kind].solid; }
 
-  // お題の状態。goal: トロッコのゴール、exit: 帰り口、treasure: 落ちている宝の位置（持たれていたら null）、carrier: 宝を持つ味方の id、lost: 壊れた村の数
+  // お題の状態。goal: トロッコのゴール、exit: 帰り口、treasure: 落ちている宝の位置（持たれていたら null）、carrier: 宝を持つ味方の id
   function newMission(type) {
-    return { type: MISSION_INFO[type] ? type : 'annihilate', goal: [], exit: [], treasure: null, carrier: null, lost: 0 };
+    return { type: MISSION_INFO[type] ? type : 'annihilate', goal: [], exit: [], treasure: null, carrier: null };
   }
   function missionType(s) { return (s.mission && s.mission.type) || 'annihilate'; }
   function inCells(list, x, y) { return (list || []).some(function (c) { return c[0] === x && c[1] === y; }); }
@@ -383,6 +428,7 @@
     var s = { version: 2, size: size, tiles: [], units: [], enemyActs: enemyActs !== false, turn: 1, result: null, seq: 0, fireAge: {}, mission: newMission('annihilate') };
     if (h !== size) s.h = h;
     for (var i = 0; i < size * h; i++) s.tiles.push('empty');
+    putConditions(s, expandTemplate('annihilate'));
     return s;
   }
 
@@ -410,16 +456,62 @@
   // ダメージ（1発の中では1ユニットに1回だけ。一番大きいもの）
   // ---------------------------------------------------------------
   // after: ダメージを入れたあとに動かす処理（倒れた者のマスに山を盛る など）
-  function newShot() { return { hits: {}, order: [], phrases: [], finishers: [], cells: [], grows: [], after: [], notes: [] }; }
+  function newShot() { return { hits: {}, order: [], phrases: [], finishers: [], cells: [], grows: [], after: [], notes: [], trace: [] }; }
 
-  // cell: 決め手がどのマスで当たったか
+  // ---------------------------------------------------------------
+  // 途中の見せ方（オーナー 11/16。試作）: 魔法が触れた瞬間を、触れた順に記す（ctx.trace → cast の出来事の trace）。画面はこれを順に再生する（ui.js の midPlay）
+  //   1つの瞬間 = { by: 何が触れたか（魔法の名前。風に運ばれて流れる炎も 'fire'）, dir: どちらへ進んでいたか, what: 何をしたか, at: 触れたマス, cells: [{ x, y, from, to }] }
+  //   what: cast 形のマスに同時に触れた／pass 吹き抜けた／stop ぶつかって止まった／fan 炎や火山に当たった／swell 炎がふくらんだ／spread 炎が流れて触れた／kindle 山脈に火が点いた／burst 火山がまるごと吹き上がった／scatter 花びらが扇の1段に舞いこんだ
+  //   fn の中でマスを変えると、変える前と後が from・to に入る。記すだけで、盤面の結果は変えない
+  // ---------------------------------------------------------------
+  function moment(s, ctx, by, dir, what, cells, fn, at) {
+    var from = cells.map(function (c) { return getTile(s, c[0], c[1]); });
+    if (fn) fn();
+    var m = { by: by, dir: dir || null, what: what, at: at || (cells.length ? [cells[0][0], cells[0][1]] : null),
+      cells: cells.map(function (c, i) { return { x: c[0], y: c[1], from: from[i], to: getTile(s, c[0], c[1]) }; }) };
+    ctx.trace.push(m);
+    return m;
+  }
+  // 通ったマスの並び（[x, y, 通る前の自然]）を、通った順に瞬間にする（水・川）。通ったあとの自然を to にする。
+  //   変わったマスは spread（触れて変わる）、変わらないマスは pass（通る）。stopped なら最後のマスは stop（ぶつかって止まる。変わっていてもよい）
+  //   body: 魔法の姿の見分け（向きごとに流れる川は、それぞれ別の姿。画面は body ごとに1つ姿を出す）
+  function walkMoments(s, ctx, by, dir, visited, stopped, body) {
+    visited.forEach(function (v, i) {
+      var to = getTile(s, v[0], v[1]), last = i === visited.length - 1;
+      var m = { by: by, dir: dir, what: last && stopped ? 'stop' : to !== v[2] ? 'spread' : 'pass', at: [v[0], v[1]], cells: [{ x: v[0], y: v[1], from: v[2], to: to }] };
+      if (body) m.body = body;
+      ctx.trace.push(m);
+    });
+  }
+  // そのマスに最後に触れた瞬間の番号（なければ -1）
+  function momentAt(ctx, x, y) {
+    for (var i = ctx.trace.length - 1; i >= 0; i--) if (ctx.trace[i].cells.some(function (c) { return c.x === x && c.y === y; })) return i;
+    return -1;
+  }
+  // あとから変わったマス（吹き抜けたあとに風が残る・燃えた村のマスが炎になる など）を、そのマスに最後に触れた瞬間の to に書き足す
+  function retouch(s, ctx, x, y) {
+    var i = momentAt(ctx, x, y);
+    if (i < 0) return;
+    ctx.trace[i].cells.forEach(function (c) { if (c.x === x && c.y === y) c.to = getTile(s, x, y); });
+  }
+  // 形のマスを全部済ませてから、その瞬間の to を決める。あとの瞬間（山に火で火山 など）が同じマスに触れていれば、そこまで（あとの瞬間の from）
+  function closeMoment(s, ctx, m) {
+    var i = ctx.trace.indexOf(m);
+    m.cells.forEach(function (c) {
+      var later = null;
+      for (var j = i + 1; j < ctx.trace.length && !later; j++) ctx.trace[j].cells.forEach(function (d) { if (!later && d.x === c.x && d.y === c.y) later = d; });
+      c.to = later ? later.from : getTile(s, c.x, c.y);
+    });
+  }
+
+  // cell: どのマスで当たったか（途中の見せ方: ダメージの数字をそのマスに、そのマスが変わるのに合わせて出す）
   function addHit(ctx, u, amount, src, cell) {
     var h = ctx.hits[u.id];
     if (!h) {
-      ctx.hits[u.id] = { amount: amount, src: src };
+      ctx.hits[u.id] = { amount: amount, src: src, cell: cell || null };
       ctx.order.push(u.id);
     } else if (amount > h.amount) {
-      h.amount = amount; h.src = src;
+      h.amount = amount; h.src = src; h.cell = cell || null;
     }
   }
 
@@ -427,13 +519,16 @@
   function applyHits(s, ctx, ev) {
     ctx.order.forEach(function (id) {
       var u = findUnit(s, id);
-      if (!u) return;
+      if (!u || isSolid(u)) return;
       var h = ctx.hits[id];
       u.hp -= h.amount;
-      ev.push({
+      var d = {
         type: 'damage', id: u.id, side: u.side, amount: h.amount, src: h.src, cells: [[u.x, u.y]],
         text: unitLabel(s, u) + 'に' + h.amount + 'ダメージ' + (SRC_NOTE[h.src] !== undefined ? SRC_NOTE[h.src] : '（直撃）') + '（残りHP ' + Math.max(0, u.hp) + '）'
-      });
+      };
+      // 途中の見せ方: 当たったマス（at）と、その魔法が触れた何番目の瞬間か（when。cast の trace の番号）。画面はその瞬間に数字を出す
+      if (h.cell) { d.at = [h.cell[0], h.cell[1]]; var w = momentAt(ctx, h.cell[0], h.cell[1]); if (w >= 0) d.when = w; }
+      ev.push(d);
       // 弱い炎に当たった者は火傷（重ねても残りの回数が最大に戻るだけ）
       if (h.src === 'weakfire' && u.hp > 0) {
         u.burn = B.fire.burnTurns;
@@ -448,9 +543,10 @@
     var dead = s.units.filter(function (u) { return u.hp <= 0; });
     dead.forEach(function (u) {
       var verb = u.side === 'object' ? 'は壊れた' : 'は倒れた';
-      ev.push({ type: 'death', side: u.side, kind: u.kind, id: u.id, npc: !!u.npc, text: unitLabel(s, u) + verb, cells: [[u.x, u.y]] });
+      var view = unitView(s, u);   // 条件の「このとき倒れた」と、倒れたで増える数えが見る
+      ev.push({ type: 'death', side: u.side, kind: u.kind, id: u.id, npc: !!u.npc, unit: view, text: unitLabel(s, u) + verb, cells: [[u.x, u.y]] });
+      countDeath(s, view);
       var m = s.mission;
-      if (u.kind === 'village' && m) m.lost = (m.lost || 0) + 1;
       // 宝を持つ味方が倒れたら、宝はそのマスに落ちる（ほかの味方が拾える）
       if (m && m.carrier === u.id) {
         m.carrier = null;
@@ -468,32 +564,389 @@
     ev.push({ type: 'result', result: result, text: text });
   }
 
-  // 勝敗。どのお題でも、味方が全員倒れたら負け。負けを先に見る（同じ1発で村が壊れて敵が全滅しても負け）
-  function checkResult(s, ev) {
+  // ---------------------------------------------------------------
+  // 条件（.claude/IMPROVE_条件.md）
+  //   勝ち負け・クリアできるようにする・ミッションは、ステージのデータ（s.conditions）に書く。ここにあるのは、盤面に問いかける部品と、条件を読むしくみだけ。
+  //   1つの条件: { id, when: [いつ見るか…], if: 何を見るか, then: 'win' | 'lose' | 'canClear' | 'mission', once, text: 説明の文, done: 成り立ったときの文, showIf: 文を出すとき }
+  //   いつ見るか（WHENS）:
+  //     afterDamage … ダメージを当てたあと・トロッコが進んだあと・ターン終了処理のダメージのあと
+  //     turnEnd     … ターン終了処理が終わったあと（増援・次のターンの敵の移動より前）
+  //     allyMoved   … 味方が自分で移動を終えたとき
+  //     afterShot   … 魔法を1発撃ち終わるたび（敵の魔法も）
+  //     afterFire   … 味方の一回の発動がぜんぶ終わったあと（一斉: 構えを全員ぶん撃ち終えたあと／1人ずつ: その味方が撃ち終えたあと・構える味方が撃ち終えたあと）
+  //     always      … いつ聞いても（盤面だけで決まる）。canClear 専用
+  //   部品（if の { see: … }）: units ユニットの数／unitIn ユニットがマスのどれかにいる／tiles タイルの種類と数／turn ターン数／
+  //     died このとき倒れた・壊れた／counter 数え／path 道がつながっているか／spawn 増援の出てくる所がある。
+  //     組み合わせは { all: […] } かつ・{ any: […] } または・{ not: … } ではない。数は min（以上）・max（以下）・eq（ちょうど）。書かなければ「1以上」
+  //   数え（s.counters: { 名前: { add: 何で増えるか, on: いつ数えるか, reset: 'never' か条件, keepOnRetry } }）。今の値と、一度きりの覚えは s.cond = { n, done }
+  //   同じときに成り立ったら、負けが勝ちより先。同じ側は s.conditions の並び順で先のもの
+  // ---------------------------------------------------------------
+  var WHENS = ['afterDamage', 'turnEnd', 'allyMoved', 'afterShot', 'afterFire', 'always'];
+  var THENS = ['win', 'lose', 'canClear', 'mission'];
+  var SEES = ['units', 'unitIn', 'tiles', 'turn', 'died', 'counter', 'path', 'spawn'];
+  var WHERE_KEYS = ['side', 'kind', 'stand', 'npc', 'magic', 'carrying', 'not'];
+  // 通り方（道の部品と、敵の動きが同じものを使う）。rush: 突進の敵（通れる地形で、水たまり・泥沼でない）／foot: 通れる地形
+  var WALKS = {
+    rush: function (t) { return isPassable(t) && !RUSH_BLOCK[t]; },
+    foot: function (t) { return isPassable(t); }
+  };
+  var DEFAULT_TURNS = 5;   // 防衛のひな形: 守るターン数（決めなかったとき）
+  var LEGACY_OV = { turns: 'mission.defense.turns', loseAt: 'mission.defense.loseAt', sealWin: 'mission.defense.sealWin' };   // 前の形の上書き（読むときに条件へ読み替える）
+
+  // ひな形（お題ごとの条件の組）。選ぶと s.conditions に展開して入る。入ったあとは普通の条件（1つずつ外せる・足せる）
+  var TEMPLATE_INFO = {
+    annihilate: { name: '敵を全員倒す', mission: 'annihilate' },
+    defense:    { name: '村を守る', mission: 'defense' },
+    escort:     { name: 'トロッコをゴールへ', mission: 'escort' },
+    retrieve:   { name: '宝を持って帰り口へ', mission: 'retrieve' },
+    boss:       { name: 'ボスを倒す', mission: 'annihilate' },
+    reach:      { name: 'ゴールへ行く', mission: 'annihilate' }   // オーナー 11/28「ゴールへは、敵を倒さなくてもいい」
+  };
+  var TEMPLATES = Object.keys(TEMPLATE_INFO);
+  function clampTurns(n) { n = Math.round(Number(n) || DEFAULT_TURNS); return Math.max(1, Math.min(30, n)); }
+  function expandTemplate(name, params) {
+    if (!TEMPLATE_INFO[name]) name = 'annihilate';
+    params = params || {};
+    var turns = clampTurns(params.turns), loseAt = Math.max(1, Math.round(Number(params.loseAt) || 1));
+    var enemy = { side: 'enemy' }, ally = { side: 'ally' };
+    var npcDown = { id: 'npcDown', when: ['afterDamage'], 'if': { see: 'died', where: { side: 'ally', npc: true } }, then: 'lose',
+      text: '構える味方が倒れる', done: '構える味方が倒れた…（失敗）', showIf: { see: 'units', where: { side: 'ally', npc: true }, min: 1 } };
+    var allDown = { id: 'allDown', when: ['afterDamage'],
+      'if': { all: [{ see: 'died', where: ally }, { see: 'units', where: { side: 'ally', npc: false }, eq: 0 }] }, then: 'lose',
+      text: '味方が全員倒れる', done: '味方が全員倒れた…（敗北）' };
+    var killAll = { id: 'killAll', when: ['afterDamage'],
+      'if': { all: [{ see: 'died', where: enemy }, { see: 'units', where: enemy, eq: 0 }] }, then: 'win',
+      text: '敵を全員倒す', done: '敵を全員倒した！（勝利）' };
+    var out = { template: name, conditions: [], counters: {} };
+    if (name === 'boss') {
+      out.conditions = [
+        { id: 'anyDown', when: ['afterDamage'], 'if': { see: 'died', where: ally }, then: 'lose',
+          text: '味方が1人でも倒れる（ステージの頭からやり直し）', done: '味方が倒れた…（ステージの頭からやり直し）' },
+        { id: 'bossDown', when: ['afterDamage'],
+          'if': { all: [{ see: 'died', where: enemy }, { see: 'units', where: { side: 'enemy', stand: 'boss' }, eq: 0 }] }, then: 'win',
+          text: 'ボスを倒す', done: 'ボスを倒した！（勝利）' }
+      ];
+    } else if (name === 'defense') {
+      out.counters = { lostVillages: { add: { see: 'died', where: { kind: 'village' } }, reset: 'never' } };
+      out.conditions = [npcDown, allDown,
+        { id: 'villageLost', when: ['afterDamage'], 'if': { see: 'counter', name: 'lostVillages', min: loseAt }, then: 'lose',
+          text: '村が' + loseAt + 'つ壊れる', done: '村が壊された…（敗北）' },
+        { id: 'hold', when: ['turnEnd'], 'if': { all: [{ see: 'turn', min: turns }, { see: 'units', where: { kind: 'village' }, min: 1 }] }, then: 'win',
+          text: 'ターン' + turns + 'の終わりまで村を守る', done: 'ターン{turn}を守り切った。村は無事！（勝利）' },
+        // 村への道をふさぎきったら、その場でクリアにできる（勝手には勝たない。オーナー 10/17）。敵が全員突進のときだけ。人は数えず、地形だけで見る
+        { id: 'seal', when: ['always'],
+          'if': { all: [
+            { see: 'units', where: { kind: 'village' }, min: 1 },
+            { see: 'units', where: { side: 'enemy', not: { stand: 'rush' } }, eq: 0 },
+            { see: 'path', from: [{ units: enemy }, 'spawn'], to: { nextTo: { kind: 'village' } }, walk: 'rush', people: 'ignore', is: 'closed' }] },
+          then: 'canClear', text: '村への道をふさいだら、その場でクリアにできる', done: '村への道をふさいだ！（勝利）',
+          showIf: { any: [{ see: 'units', where: { side: 'enemy', stand: 'rush' }, min: 1 }, { see: 'spawn', where: { stand: 'rush' } }] } },
+        killAll];
+    } else if (name === 'escort') {
+      out.conditions = [npcDown, allDown,
+        { id: 'wagonLost', when: ['afterDamage'],
+          'if': { all: [{ see: 'died', where: { kind: 'wagon' } }, { see: 'units', where: { kind: 'wagon' }, eq: 0 }] }, then: 'lose',
+          text: 'トロッコが壊れる', done: 'トロッコが壊された…（敗北）' },
+        { id: 'wagonGoal', when: ['afterDamage'], 'if': { see: 'unitIn', where: { kind: 'wagon' }, cells: 'goal' }, then: 'win',
+          text: 'トロッコがゴールに入る', done: 'トロッコがゴールに着いた！（勝利）' }];
+    } else if (name === 'reach') {
+      // 動かせる味方がゴールのマスに着いたら勝ち（自分で移動を終えたとき・風で運ばれたとき）。敵を倒しても勝ちにはならない
+      out.conditions = [npcDown, allDown,
+        { id: 'reachGoal', when: ['allyMoved', 'afterDamage'], 'if': { see: 'unitIn', where: { side: 'ally', npc: false }, cells: 'goal' }, then: 'win',
+          text: 'ゴールに着く', done: 'ゴールに着いた！（勝利）' }];
+    } else if (name === 'retrieve') {
+      out.conditions = [npcDown, allDown,
+        // 自分で移動を終えたときに加えて、風で運ばれて帰り口に入っても勝ち（オーナー 11/13）
+        { id: 'bringBack', when: ['allyMoved', 'afterDamage'], 'if': { see: 'unitIn', where: { side: 'ally', carrying: true }, cells: 'exit' }, then: 'win',
+          text: '宝を持って帰り口に入る', done: '宝を持ち帰った！（勝利）' }];
+    } else {
+      out.conditions = [npcDown, allDown, killAll];
+    }
+    return clone(out);
+  }
+  // 「この自然を作る」ミッションの条件（前の ex.missions: [{ id, tile, name }] と同じ見方: 撃ったあとに、その自然が盤面にあれば達成）
+  function tileMission(m) {
+    return { id: String(m.id), when: ['afterShot'], once: true, 'if': { see: 'tiles', tile: m.tile, min: 1 }, then: 'mission',
+      text: m.name || (tileName(m.tile) + 'を作る') };
+  }
+
+  // 前の形（お題の名前 mission・ボスの決まり ex・overrides の守るターン数）を、ひな形と条件に読み替える。
+  //   src: { mission: お題の名前, ex, overrides }。戻り値 { template, conditions, counters, overrides（読み替えた項目を除いたもの）, ex（missions を除いたもの） }
+  function splitOverrides(ov) {
+    var rest = {}, old = {};
+    Object.keys(ov || {}).forEach(function (k) {
+      var hit = Object.keys(LEGACY_OV).filter(function (n) { return LEGACY_OV[n] === k; })[0];
+      if (hit) old[hit] = ov[k]; else rest[k] = ov[k];
+    });
+    return { rest: Object.keys(rest).length ? rest : undefined, old: old };
+  }
+  function readLegacy(src) {
+    src = src || {};
+    var sp = splitOverrides(src.overrides);
+    var name = src.ex ? 'boss' : (TEMPLATE_INFO[src.mission] && src.mission !== 'boss' ? src.mission : 'annihilate');
+    var t = expandTemplate(name, { turns: sp.old.turns, loseAt: sp.old.loseAt });
+    var ex = src.ex ? clone(src.ex) : undefined;
+    if (ex && Array.isArray(ex.missions)) {
+      ex.missions.forEach(function (m) { if (m && m.id && TILE_INFO[m.tile]) t.conditions.push(tileMission(m)); });
+      delete ex.missions;
+    }
+    return { template: t.template, conditions: t.conditions, counters: t.counters, overrides: sp.rest, ex: ex };
+  }
+  // ステージの定義（か前の「配置」）から、条件まわりを決める。conditions が書いてあればそれ、なければ前の形から読み替える
+  function readConditions(src) {
+    var L = readLegacy(src);
+    if (Array.isArray(src.conditions)) {
+      L.conditions = clone(src.conditions);
+      L.counters = src.counters ? clone(src.counters) : {};
+      if (TEMPLATE_INFO[src.template]) L.template = src.template;
+    }
+    return L;
+  }
+  function putConditions(s, L) {
+    s.template = L.template;
+    s.conditions = L.conditions;
+    if (L.counters && Object.keys(L.counters).length) s.counters = L.counters; else delete s.counters;
+    delete s.cond;
+  }
+  // 状態の条件（条件を持たない前の状態は、お題の名前とボスの決まりから読み替える）
+  function legacyOf(s) { return readLegacy({ mission: missionType(s), ex: s.ex, overrides: s.overrides }); }
+  function condsOf(s) { return s.conditions || legacyOf(s).conditions; }
+  function countersOf(s) { return s.conditions ? (s.counters || {}) : legacyOf(s).counters; }
+  function templateOf(s) { return s.conditions && TEMPLATE_INFO[s.template] ? s.template : legacyOf(s).template; }
+  // ひな形を選ぶ: 勝ち負けの条件をひな形のものに入れ替える。お題の名前（トロッコが進む・宝を拾う・的の狙い）も合わせる。
+  //   missions: いっしょに持たせるミッションの条件（省略で、今あるミッションをそのまま残す）
+  function setTemplate(s, name, params, missions) {
+    if (!TEMPLATE_INFO[name]) name = 'annihilate';
+    var keep = missions || condsOf(s).filter(function (c) { return c.then === 'mission'; });
+    var t = expandTemplate(name, params);
+    if (!s.mission) s.mission = newMission(TEMPLATE_INFO[name].mission);
+    s.mission.type = TEMPLATE_INFO[name].mission;
+    t.conditions = t.conditions.concat(clone(keep));
+    putConditions(s, t);
+    return s;
+  }
+  // ひな形で決めた数（今は守るターン数）: 条件 hold の「ターン数」から読む
+  function templateParams(s) {
+    var turns = DEFAULT_TURNS;
+    var find = function (c) {
+      if (!c || typeof c !== 'object') return;
+      if (c.see === 'turn' && c.min !== undefined) turns = c.min;
+      (c.all || c.any || []).forEach(find);
+      if (c.not) find(c.not);
+    };
+    condsOf(s).forEach(function (c) { if (c.id === 'hold') find(c['if']); });
+    return { turns: turns };
+  }
+
+  // 条件の形を確かめる（ほかの人のファイルも読むので）。よければ ''、だめなら理由の文
+  function checkConditions(list, counters) {
+    var isObj = function (o) { return !!o && typeof o === 'object' && !Array.isArray(o); };
+    var isNum = function (n) { return typeof n === 'number' && isFinite(n); };
+    if (!Array.isArray(list)) return '条件（conditions）が並びになっていない';
+    if (list.length > 40) return '条件が多すぎる（40 まで）';
+    counters = counters === undefined ? {} : counters;
+    if (!isObj(counters)) return '数え（counters）が正しくない';
+    var cellsOk = function (c) { return c === 'goal' || c === 'exit' || (Array.isArray(c) && c.every(function (p) { return Array.isArray(p) && p.length >= 2 && isNum(p[0]) && isNum(p[1]); })); };
+    var whereOk = function (w, depth) {
+      if (w === undefined) return true;
+      if (!isObj(w) || depth > 3) return false;
+      return Object.keys(w).every(function (k) {
+        if (WHERE_KEYS.indexOf(k) < 0) return false;
+        if (k === 'not') return whereOk(w.not, depth + 1);
+        if (k === 'npc' || k === 'carrying') return typeof w[k] === 'boolean';
+        if (k === 'side') return w[k] === 'ally' || w[k] === 'enemy' || w[k] === 'object';
+        if (k === 'kind') return !!OBJECT_INFO[w[k]];
+        if (k === 'stand') return !!PERSONA.stand[w[k]];
+        return !!MAGIC_INFO[w[k]];
+      });
+    };
+    var numsOk = function (p) { return ['min', 'max', 'eq'].every(function (k) { return p[k] === undefined || isNum(p[k]); }); };
+    var partOk = function (p, depth) {
+      if (!isObj(p) || depth > 6) return false;
+      if (p.all || p.any) { var l = p.all || p.any; return Array.isArray(l) && l.length > 0 && l.every(function (x) { return partOk(x, depth + 1); }); }
+      if (p.not !== undefined && p.see === undefined) return partOk(p.not, depth + 1);
+      if (SEES.indexOf(p.see) < 0 || !numsOk(p)) return false;
+      if (p.see === 'units' || p.see === 'died') return whereOk(p.where, 0);
+      if (p.see === 'unitIn') return whereOk(p.where, 0) && cellsOk(p.cells);
+      if (p.see === 'tiles') return !!TILE_INFO[p.tile] && (p['in'] === undefined || cellsOk(p['in']));
+      if (p.see === 'counter') return typeof p.name === 'string' && !!counters[p.name];
+      if (p.see === 'spawn') return p.where === undefined || isObj(p.where);
+      if (p.see === 'path') {
+        var from = [].concat(p.from === undefined ? [] : p.from), to = p.to;
+        return from.length > 0 && from.every(function (f) { return f === 'spawn' || (isObj(f) && ((f.units !== undefined && whereOk(f.units, 0)) || (f.cells !== undefined && cellsOk(f.cells)))); }) &&
+          isObj(to) && ((to.nextTo !== undefined && whereOk(to.nextTo, 0)) || (to.cells !== undefined && cellsOk(to.cells))) &&
+          (p.walk === undefined || !!WALKS[p.walk]) && (p.people === undefined || p.people === 'ignore' || p.people === 'block') &&
+          (p.is === undefined || p.is === 'open' || p.is === 'closed');
+      }
+      return true;
+    };
+    var names = Object.keys(counters);
+    for (var k = 0; k < names.length; k++) {
+      var d = counters[names[k]];
+      if (!isObj(d) || !partOk(d.add, 0) || d.add.see === 'counter') return '数え「' + names[k] + '」の増え方（add）が正しくない';
+      if (d.on !== undefined && (WHENS.indexOf(d.on) < 0 || d.on === 'always')) return '数え「' + names[k] + '」の数えるとき（on）が正しくない';
+      if (d.reset !== undefined && d.reset !== 'never' && !partOk(d.reset, 0)) return '数え「' + names[k] + '」の戻し方（reset）が正しくない';
+    }
+    var seen = {};
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i], label = '条件' + (i + 1) + (isObj(c) && c.id ? '「' + c.id + '」' : '');
+      if (!isObj(c) || typeof c.id !== 'string' || !c.id) return label + ': 名前（id）がない';
+      if (seen[c.id]) return label + ': 同じ名前（id）が2つある';
+      seen[c.id] = true;
+      if (!Array.isArray(c.when) || !c.when.length || c.when.some(function (w) { return WHENS.indexOf(w) < 0; })) return label + ': いつ見るか（when）が正しくない';
+      if (THENS.indexOf(c.then) < 0) return label + ': 起きること（then）が正しくない';
+      var always = c.when.indexOf('always') >= 0;
+      if (always !== (c.then === 'canClear') || (always && c.when.length > 1)) return label + ': 「いつでも」（always）と「クリアできるようにする」（canClear）は、2つで1組';
+      if (!partOk(c['if'], 0)) return label + ': 何を見るか（if）が正しくない';
+      if (c.showIf !== undefined && !partOk(c.showIf, 0)) return label + ': 文を出すとき（showIf）が正しくない';
+      if ((c.text !== undefined && typeof c.text !== 'string') || (c.done !== undefined && typeof c.done !== 'string')) return label + ': 文（text・done）が正しくない';
+    }
+    return '';
+  }
+
+  // ---- 部品 ----
+  function numOk(n, p, base) {
+    if (p.eq === undefined && p.min === undefined && p.max === undefined) return n >= (base === undefined ? 1 : base);
+    return (p.eq === undefined || n === p.eq) && (p.min === undefined || n >= p.min) && (p.max === undefined || n <= p.max);
+  }
+  // 絞り方に使う、ユニットの見え方（倒れた出来事にも同じものを持たせる）
+  function unitView(s, u) {
+    var v = { side: u.side, npc: !!u.npc };
+    if (u.kind) v.kind = u.kind;
+    if (u.stand) v.stand = u.stand;
+    if (u.magic) v.magic = u.magic;
+    if (s.mission && s.mission.carrier === u.id) v.carrying = true;
+    return v;
+  }
+  function viewMatch(v, w) {
+    if (!w) return true;
+    if (w.side !== undefined && v.side !== w.side) return false;
+    if (w.kind !== undefined && v.kind !== w.kind) return false;
+    if (w.stand !== undefined && v.stand !== w.stand) return false;
+    if (w.magic !== undefined && v.magic !== w.magic) return false;
+    if (w.npc !== undefined && !!v.npc !== !!w.npc) return false;
+    if (w.carrying !== undefined && !!v.carrying !== !!w.carrying) return false;
+    if (w.not !== undefined && viewMatch(v, w.not)) return false;
+    return true;
+  }
+  function unitsWhere(s, w) { return s.units.filter(function (u) { return viewMatch(unitView(s, u), w); }); }
+  function cellsOf(s, c) {
+    if (c === 'goal' || c === 'exit') return (s.mission && s.mission[c]) || [];
+    return Array.isArray(c) ? c : [];
+  }
+  // 道: 出発点のどれかから、通り方のとおりに縦横へたどって、行き先のどれかに着けるか。
+  //   is 'open' ＝ 着ける／'closed' ＝ 出発点が1つ以上あって、どこからも着けない。people 'ignore'（省略）＝ 人はいないものとして見る／'block' ＝ 人のいるマスは通れない
+  function pathPart(s, p) {
+    var open = WALKS[p.walk] || WALKS.foot, block = p.people === 'block';
+    var seen = {}, queue = [], goal = {}, to = p.to || {}, reached = false;
+    var start = function (x, y) { if (inBounds(s, x, y) && !seen[key(x, y)]) { seen[key(x, y)] = true; queue.push([x, y]); } };
+    [].concat(p.from === undefined ? [] : p.from).forEach(function (f) {
+      if (f === 'spawn') { if (s.spawn) start(s.spawn.x, s.spawn.y); }
+      else if (f && f.units !== undefined) unitsWhere(s, f.units).forEach(function (u) { start(u.x, u.y); });
+      else if (f && f.cells !== undefined) cellsOf(s, f.cells).forEach(function (c) { start(c[0], c[1]); });
+    });
+    if (to.nextTo !== undefined) unitsWhere(s, to.nextTo).forEach(function (u) { neighbors(s, u.x, u.y).forEach(function (n) { goal[key(n.x, n.y)] = true; }); });
+    if (to.cells !== undefined) cellsOf(s, to.cells).forEach(function (c) { goal[key(c[0], c[1])] = true; });
+    var any = queue.length > 0;
+    while (queue.length && !reached) {
+      var c = queue.shift();
+      if (goal[key(c[0], c[1])]) { reached = true; break; }
+      neighbors(s, c[0], c[1]).forEach(function (n) {
+        var k = key(n.x, n.y);
+        if (seen[k] || !open(getTile(s, n.x, n.y)) || (block && unitAt(s, n.x, n.y))) return;
+        seen[k] = true;
+        queue.push([n.x, n.y]);
+      });
+    }
+    return p.is === 'closed' ? (any && !reached) : reached;
+  }
+  // 何を見るか。ev: この操作（1手・ターン終了のひとまとまり）の中で、ここまでに起きた出来事（died が見る）
+  function evalCond(s, c, ev) {
+    if (!c || typeof c !== 'object') return false;
+    if (c.all) return c.all.every(function (x) { return evalCond(s, x, ev); });
+    if (c.any) return c.any.some(function (x) { return evalCond(s, x, ev); });
+    if (c.see === undefined && c.not !== undefined) return !evalCond(s, c.not, ev);
+    if (c.see === 'units') return numOk(unitsWhere(s, c.where).length, c);
+    if (c.see === 'unitIn') { var cs = cellsOf(s, c.cells); return numOk(unitsWhere(s, c.where).filter(function (u) { return inCells(cs, u.x, u.y); }).length, c); }
+    if (c.see === 'tiles') {
+      var n = 0;
+      if (c['in'] !== undefined) cellsOf(s, c['in']).forEach(function (p) { if (inBounds(s, p[0], p[1]) && getTile(s, p[0], p[1]) === c.tile) n++; });
+      else for (var i = 0; i < s.tiles.length; i++) if (s.tiles[i] === c.tile) n++;
+      return numOk(n, c);
+    }
+    if (c.see === 'turn') return numOk(s.turn, c);
+    if (c.see === 'died') return numOk((ev || []).filter(function (e) { return e.type === 'death' && viewMatch(e.unit || e, c.where); }).length, c);
+    if (c.see === 'counter') return numOk((s.cond && s.cond.n && s.cond.n[c.name]) || 0, c);
+    if (c.see === 'path') return pathPart(s, c);
+    if (c.see === 'spawn') return !!s.spawn && Object.keys(c.where || {}).every(function (k) { return s.spawn[k] === c.where[k]; });
+    return false;
+  }
+
+  // ---- 数え ----
+  function condState(s) {
+    if (!s.cond) s.cond = { n: {}, done: {} };
+    if (!s.cond.n) s.cond.n = {};
+    if (!s.cond.done) s.cond.done = {};
+    return s.cond;
+  }
+  // 倒れた・壊れたで増える数え（倒れたそのときに数える）
+  function countDeath(s, view) {
+    var defs = countersOf(s);
+    Object.keys(defs).forEach(function (name) {
+      var d = defs[name];
+      if (!d.add || d.add.see !== 'died' || !viewMatch(view, d.add.where)) return;
+      var st = condState(s);
+      st.n[name] = (st.n[name] || 0) + 1;
+    });
+  }
+  // そのほかの数え: 数えるとき（on。省略でターン終了処理のあと）に、add が成り立っていれば1増える。reset の条件が成り立ったら0に戻す
+  function bumpCounters(s, when, ev) {
+    var defs = countersOf(s);
+    Object.keys(defs).forEach(function (name) {
+      var d = defs[name];
+      if (d.add && d.add.see !== 'died' && (d.on || 'turnEnd') === when && evalCond(s, d.add, ev)) {
+        var st = condState(s);
+        st.n[name] = (st.n[name] || 0) + 1;
+      }
+      if (d.reset && d.reset !== 'never' && s.cond && s.cond.n && s.cond.n[name] && evalCond(s, d.reset, ev)) s.cond.n[name] = 0;
+    });
+  }
+
+  // ---- 条件を見る ----
+  function condText(s, c, done) { return String((done && c.done) || c.text || c.id).replace(/\{turn\}/g, s.turn); }
+  function runConditions(s, when, ev) {
     if (s.result) return;
-    var type = missionType(s), m = s.mission || {};
-    var enemyDied = ev.some(function (e) { return e.type === 'death' && e.side === 'enemy'; });
-    var allyDied = ev.some(function (e) { return e.type === 'death' && e.side === 'ally'; });
-    // 展示ステージ③: 味方が1人でも倒れたら負け（ステージの頭からやり直し）。ボスを倒したら勝ち（取り巻きは倒しきれないので数えない）
-    if (s.ex) {
-      if (allyDied) { setResult(s, ev, 'lose', '味方が倒れた…（ステージの頭からやり直し）'); return; }
-      if (enemyDied && !enemiesOf(s).some(function (e) { return e.stand === 'boss'; })) { setResult(s, ev, 'win', 'ボスを倒した！（勝利）'); return; }
-    }
-    // 構える味方（チュートリアルの相方）が倒れたら失敗（同じ1発で自分も倒れたときも、こちらを出す）
-    if (ev.some(function (e) { return e.type === 'death' && e.npc; })) { setResult(s, ev, 'lose', '構える味方が倒れた…（失敗）'); return; }
-    // 動かせる味方が全員倒れたら負け（構える味方しか残っていなくても負け）
-    if (allyDied && controllableOf(s).length === 0) { setResult(s, ev, 'lose', '味方が全員倒れた…（敗北）'); return; }
-    if (type === 'defense' && (m.lost || 0) >= B.mission.defense.loseAt) { setResult(s, ev, 'lose', '村が壊された…（敗北）'); return; }
-    if (type === 'escort' && ev.some(function (e) { return e.type === 'death' && e.kind === 'wagon'; }) && !objectsOf(s, 'wagon').length) {
-      setResult(s, ev, 'lose', 'トロッコが壊された…（敗北）'); return;
-    }
-    if (type === 'escort') {
-      var w = objectsOf(s, 'wagon')[0];
-      if (w && inCells(m.goal, w.x, w.y)) { setResult(s, ev, 'win', 'トロッコがゴールに着いた！（勝利）'); return; }
-    }
-    if ((type === 'annihilate' || type === 'defense') && enemyDied && enemiesOf(s).length === 0) {
-      setResult(s, ev, 'win', '敵を全員倒した！（勝利）');
-    }
+    bumpCounters(s, when, ev);
+    var hit = condsOf(s).filter(function (c) {
+      if (c.when.indexOf(when) < 0 || c.then === 'canClear') return false;
+      if ((c.once || c.then === 'mission') && s.cond && s.cond.done && s.cond.done[c.id]) return false;
+      return evalCond(s, c['if'], ev);
+    });
+    if (!hit.length) return;
+    hit.forEach(function (c) {
+      if (c.once || c.then === 'mission') condState(s).done[c.id] = true;
+      if (c.then === 'mission') ev.push({ type: 'mission', id: c.id, cells: [], text: 'ミッション達成: ' + condText(s, c) });
+    });
+    // 負けを先に見る（同じ1発で村が壊れて敵が全滅しても負け）。同じ側は並び順
+    var end = hit.filter(function (c) { return c.then === 'lose'; })[0] || hit.filter(function (c) { return c.then === 'win'; })[0];
+    if (end) setResult(s, ev, end.then, condText(s, end, true));
+  }
+  // 勝敗（ダメージを当てたあと・トロッコが進んだあと・ターン終了処理のダメージのあと）
+  function checkResult(s, ev) { runConditions(s, 'afterDamage', ev); }
+  // クリアできるようにする条件（canClear）のうち、いま成り立っている最初のもの。なければ null
+  function clearReady(s) {
+    if (s.result) return null;
+    return condsOf(s).filter(function (c) { return c.then === 'canClear' && evalCond(s, c['if'], []); })[0] || null;
+  }
+  // 画面に出す文: 勝ち方（win・canClear）・負け方（lose）・ミッション。showIf があれば、成り立つときだけ出す
+  function condLines(s) {
+    var out = { win: [], lose: [], missions: [] };
+    condsOf(s).forEach(function (c) {
+      if (c.showIf && !evalCond(s, c.showIf, [])) return;
+      if (c.then === 'mission') out.missions.push({ id: c.id, text: condText(s, c), done: !!(s.cond && s.cond.done && s.cond.done[c.id]) });
+      else out[c.then === 'lose' ? 'lose' : 'win'].push(condText(s, c));
+    });
+    return out;
   }
 
   // 水か氷が当たると、火傷が治る
@@ -515,24 +968,12 @@
   // ---------------------------------------------------------------
 
   // 燃え広がり: 風が炎か小さな炎に当たる
+  //   燃えるのは、風下へまっすぐ走る通り道の森・草むらだけ（オーナー 11/11「直線状の森のみが燃えてほしい」。前は通り道の森とつながった森が全部燃えた）
   // bonus: 【育つ】強風で起こしたときに長くなるマス数
   function doSpread(s, ox, oy, dir, ctx, ev, bonus) {
     var F = DIRS[dir];
     var path = [];
     var burned = {}, burnedList = [];
-
-    function burnComponent(sx, sy) {
-      var stack = [[sx, sy]];
-      while (stack.length) {
-        var c = stack.pop();
-        var k = key(c[0], c[1]);
-        var bt = getTile(s, c[0], c[1]);
-        if (burned[k] || !(isPlant(bt))) continue;
-        burned[k] = bt;
-        burnedList.push(c);
-        neighbors(s, c[0], c[1]).forEach(function (n) { stack.push([n.x, n.y]); });
-      }
-    }
 
     var maxLen = B.spread.maxLength + (bonus || 0);
     var before = [];
@@ -545,16 +986,20 @@
       if (SPREAD_BLOCKERS[t]) break;
       path.push([x, y]);
       before.push(t);
-      if (isPlant(t)) burnComponent(x, y);
+      if (isPlant(t)) { burned[key(x, y)] = t; burnedList.push([x, y]); }
     }
 
     // 地形: 通り道の空きは小さな炎、燃えた森は炎。起点の炎はそのまま
-    var trail = 0;
+    //   途中の見せ方: 起点の炎が風にあおられてふくらみ（swell）、風下へ1マスずつ流れて、触れたマスがそのとき変わる（spread）
+    moment(s, ctx, 'fire', dir, 'swell', [[ox, oy]]);
     path.forEach(function (c) {
-      if (getTile(s, c[0], c[1]) === 'empty') { setTile(s, c[0], c[1], 'smallfire'); trail++; }
-      else if (B.ideas.spreadMeltsIce && getTile(s, c[0], c[1]) === 'ice') setTile(s, c[0], c[1], 'puddle');   // 【新案】燃え広がりは氷を溶かす
+      moment(s, ctx, 'fire', dir, 'spread', [c], function () {
+        var t = getTile(s, c[0], c[1]);
+        if (t === 'empty') setTile(s, c[0], c[1], 'smallfire');
+        else if (B.ideas.spreadMeltsIce && t === 'ice') setTile(s, c[0], c[1], 'puddle');   // 【新案】燃え広がりは氷を溶かす
+        else if (isPlant(t)) setTile(s, c[0], c[1], 'fire');
+      });
     });
-    burnedList.forEach(function (c) { setTile(s, c[0], c[1], 'fire'); });
 
     var cells = [[ox, oy]].concat(path);
     burnedList.forEach(function (c) {
@@ -563,23 +1008,30 @@
     // 強い炎になるのは、燃えた森のマス（【育つ】草むらは燃えるが、今は弱い炎）
     var strongList = burnedList.filter(function (c) { var bt = burned[key(c[0], c[1])]; return burnsStrong(bt); });
     var grassN = burnedList.length - strongList.length;
+    var villagesBurned = 0;
     cells.forEach(function (c) {
       var u = unitAt(s, c[0], c[1]);
       if (!u) return;
+      if (isVillage(u)) { burnVillage(s, u, ctx); retouch(s, ctx, c[0], c[1]); villagesBurned++; return; }   // 通り道の村は燃える（マスは炎。燃え広がりはそのまま先へ走る。オーナー 11/03）
       if (burnsStrong(burned[key(c[0], c[1])])) addHit(ctx, u, B.fire.strongDamage, 'finisher', c);
       else addHit(ctx, u, B.fire.weakDamage, 'weakfire', c);
     });
     var amount = strongList.length ? B.fire.strongDamage : B.fire.weakDamage;
     var fin = { name: '燃え広がり', cells: cells, strong: strongList.slice(), damage: amount, forests: strongList.length, dir: dir, origin: [ox, oy] };
     ctx.finishers.push(fin);
+    // 強く燃えたものの名前: 森と草むら（plantStrong）を分けて数える（草に水で森が標準になり、草むらはどこでもできる。11/10）
+    var strongForest = strongList.filter(function (c) { return burned[key(c[0], c[1])] === 'forest'; }).length;
+    var strongThicket = strongList.length - strongForest;
+    var strongName = [strongForest ? '森' + strongForest + 'つ' : '', strongThicket ? '草むら' + strongThicket + 'マス' : ''].filter(Boolean).join('と');
     ev.push({
       type: 'finisher', name: '燃え広がり', cells: cells, strong: strongList.slice(), damage: amount, forests: strongList.length, dir: dir, origin: [ox, oy],
       text: '燃え広がり！ ' + DIRS[dir].name + 'へ' + path.length + 'マス走り、' +
-        (strongList.length ? '森' + strongList.length + 'つが燃えた（燃えた森の上は威力' + B.fire.strongDamage + '、ほかは' + B.fire.weakDamage + '＋火傷）'
+        (strongList.length ? strongName + 'が燃えた（燃えた' + (strongThicket ? '森・草むら' : '森') + 'の上は威力' + B.fire.strongDamage + '、ほかは' + B.fire.weakDamage + '＋火傷）'
           : '燃えた森はなし（弱い炎: 威力' + B.fire.weakDamage + '＋火傷）') +
-        (grassN ? '。【育つ】草むら' + grassN + 'マスも燃えた' : '')
+        (grassN ? '。草むら' + grassN + 'マスも燃えた（弱い炎）' : '') +
+        (villagesBurned ? '。村' + villagesBurned + 'つも燃えた' : '')
     });
-    if (mountainAt) { ctx.phrases.push('燃え広がりが山に届いて火が点いた'); doFunka(s, mountainAt[0], mountainAt[1], ctx, ev, {}); }
+    if (mountainAt) { ctx.phrases.push('燃え広がりが山に届いて火が点いた'); doFunka(s, mountainAt[0], mountainAt[1], ctx, ev, {}, dir); }
     return fin;
   }
 
@@ -600,6 +1052,9 @@
       neighbors(s, c[0], c[1]).forEach(function (n) { stack.push([n.x, n.y]); });
     }
     var amount = B.shock.base + net.length * B.shock.perWater;
+    // 途中の見せ方: つながった水に、落ちた所から一瞬で走る（自然は変わらない。落ちた所からの近さで少しずつずらす）
+    var zap = moment(s, ctx, 'thunder', null, 'kindle', net, null, [sx, sy]);
+    zap.wave = net.map(function (c) { return Math.abs(c[0] - sx) + Math.abs(c[1] - sy); });
     var touched = {};
     net.forEach(function (c) {
       [[c[0], c[1]]].concat(neighbors(s, c[0], c[1]).map(function (n) { return [n.x, n.y]; })).forEach(function (p) {
@@ -611,6 +1066,25 @@
     ctx.finishers.push(fin);
     ev.push({ type: 'finisher', name: '感電', isNew: true, origin: [sx, sy], cells: net, damage: amount, text: '【新案】感電！ つながった水' + net.length + 'マスに雷が走った（威力' + amount + '）' });
     return fin;
+  }
+
+  // 途中の見せ方（段2）: 桜吹雪の瞬間。盤面を変え終えてから、変わる前（before）と後を並べて記す（記すだけで、結果は変えない）
+  //   burst: つながった火山（桜）がまるごと吹き上がり、山（丘）に戻る（風が当たったマスから）
+  //   scatter: 花びら（火の粉）が扇へ1段ずつ舞い散る。1段が1つの瞬間。積もるマス・当たった人は、その段で変わる
+  //   扇が火山の上に重なったマスは、吹き上がった（burst）あとの自然から始める
+  function tilesOf(s, cells) { var o = {}; cells.forEach(function (c) { o[key(c[0], c[1])] = getTile(s, c[0], c[1]); }); return o; }
+  function stormMoments(s, ctx, by, dir, at, comp, cells, rows, before) {
+    var blown = {};
+    comp.forEach(function (c) { blown[key(c[0], c[1])] = true; });
+    var cellOf = function (c, from) { return { x: c[0], y: c[1], from: from, to: getTile(s, c[0], c[1]) }; };
+    ctx.trace.push({ by: by, dir: dir, what: 'burst', at: [at[0], at[1]], cells: comp.map(function (c) { return cellOf(c, before[key(c[0], c[1])]); }) });
+    var byRow = {}, order = [];
+    cells.forEach(function (c, i) { var d = rows[i]; if (!byRow[d]) { byRow[d] = []; order.push(d); } byRow[d].push(c); });
+    order.forEach(function (d) {
+      var row = byRow[d], k = function (c) { return key(c[0], c[1]); };
+      ctx.trace.push({ by: by, dir: dir, what: 'scatter', at: row[Math.floor(row.length / 2)].slice(),
+        cells: row.map(function (c) { return cellOf(c, blown[k(c)] ? getTile(s, c[0], c[1]) : before[k(c)]); }) });
+    });
   }
 
   // 【新案】桜吹雪: 風が火山に当たる（破壊3段目）
@@ -644,21 +1118,22 @@
       lo = Math.min.apply(null, side); hi = Math.max.apply(null, side);
       depth += front - hitAlong;
     }
-    var cells = [];
+    var cells = [], rows = [];   // rows: そのマスが何段目か（途中の見せ方で、1段ずつ舞い散る）
     for (var d = 1; d <= depth; d++) {
       if (scaled) {
         // 向きの軸 hitAlong+d・横の軸 w のマス（F と R は直交する単位ベクトルなので、x = 軸×F ＋ 横×R）
         for (var w2 = lo - (d - 1); w2 <= hi + (d - 1); w2++) {
           var x2 = F.dx * (hitAlong + d) + Rx * w2, y2 = F.dy * (hitAlong + d) + Ry * w2;
-          if (inBounds(s, x2, y2)) cells.push([x2, y2]);
+          if (inBounds(s, x2, y2)) { cells.push([x2, y2]); rows.push(d); }
         }
         continue;
       }
       for (var w = -(d - 1); w <= d - 1; w++) {
         var x = vx + F.dx * d + Rx * w, y = vy + F.dy * d + Ry * w;
-        if (inBounds(s, x, y)) cells.push([x, y]);
+        if (inBounds(s, x, y)) { cells.push([x, y]); rows.push(d); }
       }
     }
+    var before = tilesOf(s, comp.concat(cells));   // 途中の見せ方: 変わる前の自然
     var inComp = function (c) { return comp.some(function (v) { return v[0] === c[0] && v[1] === c[1]; }); };
     var wideNote = scaled && comp.length > 1 ? '。火山の大きさの分、扇が広がった（' + cells.filter(function (c) { return !inComp(c); }).length + 'マス）' : '';
     var amount = B.eruption.base + comp.length * B.eruption.perVolcano;
@@ -673,6 +1148,7 @@
       else if (t === 'thicket') setTile(s, c[0], c[1], 'fire');
     });
     comp.forEach(function (c) { setTile(s, c[0], c[1], kind === 'hillsakura' ? 'hill' : 'mountain'); });   // 散ると元の丘・山に戻る
+    stormMoments(s, ctx, pink ? 'petals' : 'fire', dir, [vx, vy], comp, cells, rows, before);
     var fin = { name: '桜吹雪', cells: cells, damage: amount, volcanoes: comp.length, pink: pink, dir: dir, origin: [vx, vy] };
     ctx.finishers.push(fin);
     ev.push({
@@ -706,10 +1182,12 @@
       if (!any) break;
     }
     var amount = B.eruption.base + comp.length * B.eruption.perVolcano;
+    var before = tilesOf(s, comp.concat(cells));   // 途中の見せ方: 変わる前の自然
     comp.concat(cells).forEach(function (c) { var u = unitAt(s, c[0], c[1]); if (u) addHit(ctx, u, amount, 'finisher', c); });
     var petals = 0;
     cells.forEach(function (c) { if (getTile(s, c[0], c[1]) === 'empty') { setTile(s, c[0], c[1], 'petals'); petals++; } });
     comp.forEach(function (c) { setTile(s, c[0], c[1], 'mountain'); });
+    stormMoments(s, ctx, 'petals', dir, [vx, vy], comp, cells, wave, before);
     var fin = { name: '桜吹雪', cells: cells, damage: amount, volcanoes: comp.length, pink: true, dir: dir, origin: [vx, vy], source: comp };
     ctx.finishers.push(fin);
     ev.push({
@@ -859,19 +1337,24 @@
   function placeOrIgnite(s, u, facing, ctx, ev) {
     var shocked = {}, erupted = {}, planted = [], growFrom = [], raised = [];   // raised: 足元に山ができた人（形のマスを全部済ませてから押し出す）
     var raise = function (o, x, y) { if (o && !isPassable(getTile(s, x, y)) && raised.indexOf(o) < 0) raised.push(o); };
-    castCells(s, u, facing).forEach(function (c) {
+    // 途中の見せ方: 形のマスすべてに同時に魔法が触れる（cast）。何に変わったかは、形のマスを全部済ませてから決める（closeMoment）
+    var cells = castCells(s, u, facing);
+    var cast = moment(s, ctx, u.magic, facing, 'cast', cells);
+    cells.forEach(function (c) {
       var x = c[0], y = c[1];
       ctx.cells.push([x, y]);
       var o = unitAt(s, x, y);
-      if (o) addHit(ctx, o, u.power, 'direct');
+      if (o) addHit(ctx, o, u.power, 'direct', [x, y]);
       if (ENEMY_ATTACK[u.magic]) { if (o) ctx.phrases.push(unitLabel(s, o) + 'に当たった'); return; }   // 展示ステージ③の敵の攻撃: 自然は作らない
       var t = getTile(s, x, y);
+      if (isAiry(t) && PLACE_OVER_AIR[u.magic]) { setTile(s, x, y, 'empty'); t = 'empty'; }   // 風・花びらの上にも置ける（isAiry）
       // 人の足元にも自然ができる（ideas.natureUnderUnits）: 人がいても置く。
       //   オーナー 10/30: 山（通れない）も足元に盛る。足元に山ができた人は、形のマスを全部済ませてから山の外へ押し出す（pushOffMountain）
       var free = function () { return !o || (B.ideas.natureUnderUnits); };
       if (u.magic === 'grass') {
         // 【育つ】入のときは、空きに草で草むら、草むらに草で森に育つ
-        var lowG = B.grow.enabled ? 'thicket' : 'forest';
+        // 【試し】草に水で森（ideas.grassWater）のときも、空きに草で草むら（森に育てるのは水。soakThicket）
+        var lowG = (B.grow.enabled || B.ideas.grassWater) ? 'thicket' : 'forest';
         if (free(lowG) && t === 'empty') { setTile(s, x, y, lowG); ctx.phrases.push(tileName(lowG) + 'ができた' + (o ? '（' + unitLabel(s, o) + 'の足元）' : '')); planted.push([x, y, lowG]); }
         else if (free('forest') && t === 'thicket' && B.grow.enabled) growFrom.push([x, y]);
         else if (free('sakura') && t === 'mountain' && B.sakura.from === 'grass') { setTile(s, x, y, 'sakura'); ctx.phrases.push('【新案】山に桜が咲いた'); raise(o, x, y); }
@@ -889,12 +1372,14 @@
       } else if (u.magic === 'senpu') {
         if (!o && t === 'empty') { setTile(s, x, y, 'whirlwind'); ctx.phrases.push('【新案】つむじ風が巻き起こった'); }
       } else if (u.magic === 'fire') {
-        if (t === 'empty') { setTile(s, x, y, 'smallfire'); ctx.phrases.push('小さな炎がついた'); }
+        if (isVillage(o)) { burnVillage(s, o, ctx); ctx.phrases.push(unitLabel(s, o) + 'に火が点いて燃えた'); }   // 村は燃える（オーナー 11/03）
+        else if (t === 'empty') { setTile(s, x, y, 'smallfire'); ctx.phrases.push('小さな炎がついた'); }
         else if (t === 'smallfire' && B.grow.enabled) { setTile(s, x, y, 'fire'); ctx.phrases.push('【育つ】小さな炎が炎に育った'); ctx.grows.push({ origin: [x, y], tile: 'fire', cells: [[x, y]], tiles: ['fire'], wave: [0], blocked: [], pushed: [] }); }
         else if (t === 'deadforest') { ctx.phrases.push('【新案】死の森に火が灯った'); doHaunt(s, x, y, ctx, ev); }
-        else if (isWind(t)) { ctx.phrases.push('【新案】吹いている' + tileName(t) + 'に火が入った'); doFireWhirl(s, x, y, facing, ctx, ev); }
+        else if (isWind(t) && B.ideas.fireWhirl) { ctx.phrases.push('【新案】吹いている' + tileName(t) + 'に火が入った'); doFireWhirl(s, x, y, facing, ctx, ev); }
+        else if (isWind(t)) { setTile(s, x, y, 'smallfire'); ctx.phrases.push('小さな炎がついた'); }   // 火の渦を切ったとき（ideas.fireWhirl）: 風は空きと同じ
         else if (isPlant(t)) { setTile(s, x, y, 'fire'); ctx.phrases.push(tileName(t) + 'が燃えた'); }
-        else if (t === 'mountain' && !erupted[key(x, y)]) { ctx.phrases.push('【新案】山に火が点いた'); doFunka(s, x, y, ctx, ev, erupted); }
+        else if (t === 'mountain' && !erupted[key(x, y)]) { ctx.phrases.push('【新案】山に火が点いた'); doFunka(s, x, y, ctx, ev, erupted, facing); }
         else if (t === 'puddle') { setTile(s, x, y, 'mirage'); ctx.phrases.push('【新案】水たまりが蜃気楼になった'); }
         else if (t === 'ice') { setTile(s, x, y, 'puddle'); ctx.phrases.push('【新案】氷が溶けて水たまりになった'); }
         else if (t === 'tornado') {
@@ -905,6 +1390,7 @@
         }
       }
     });
+    closeMoment(s, ctx, cast);
     if (raised.length) { var ctr = castCenter(s, u, facing); raised.forEach(function (o) { pushOffMountain(s, o, ctr, ev); }); }
     // 【育つ】草むらに草: 草むらを元に、まわりの空きと草むらが森に茂る（森は通れるので押し出さない）
     if (u.magic === 'grass') growFrom.forEach(function (c) {
@@ -934,27 +1420,33 @@
   //   森 → 燃える。水（川・水たまり）→ つながった水全体に走って感電。ユニット → 直撃。山・火山 → 落ちるだけ
   function strike(s, u, facing, ctx, ev) {
     var cells = castCells(s, u, facing);
+    var visited = [], walk = function (stopped) { walkMoments(s, ctx, u.magic, facing, visited, stopped); };   // 途中の見せ方: 雷がジグザグに走る（通ったマスごと）
     for (var i = 0; i < cells.length; i++) {
       var x = cells[i][0], y = cells[i][1];
       ctx.cells.push([x, y]);
       var o = unitAt(s, x, y);
       var t = getTile(s, x, y);
+      visited.push([x, y, t]);
       var tall = o || t === 'forest' || t === 'mountain' || t === 'hill' || t === 'volcano' || t === 'sakura' || t === 'hillsakura' || t === 'deadforest' || t === 'haunted';
       var water = t === 'river' || t === 'puddle';
       if (!tall && !water) continue;
-      if (o) addHit(ctx, o, u.power, 'direct');
+      if (o) addHit(ctx, o, u.power, 'direct', [x, y]);
       if (water) {
         ctx.phrases.push('【新案】雷が' + tileName(t) + 'に落ちた');
+        walk(true);   // 途中の見せ方: 雷が走って水に落ちる → つながった水に一瞬で走る（doShock の kindle）
         doShock(s, x, y, ctx, ev, {});
       } else if (t === 'forest') {
         setTile(s, x, y, 'fire');
         ctx.phrases.push('【新案】雷が森に落ちて燃えた');
+        walk(true);
       } else {
         ctx.phrases.push('【新案】雷が' + (o ? unitLabel(s, o) : tileName(t)) + 'に落ちた');
+        walk(true);
       }
       ctx.strikeAt = [x, y];
       return;
     }
+    walk(false);
     ctx.phrases.push('【新案】雷は地面に落ちた');
   }
 
@@ -962,34 +1454,40 @@
   //   水（川・水たまり）→ つながった水がまとめて凍る（凍結）。炎 → 消える。ユニット → 直撃して足が凍りつく。森・山・火山 → 止まる
   function chill(s, u, facing, ctx, ev) {
     var cells = castCells(s, u, facing);
+    var visited = [], walk = function (stopped) { walkMoments(s, ctx, u.magic, facing, visited, stopped); };   // 途中の見せ方: 冷気が正面へ進む（通ったマスごと）
     for (var i = 0; i < cells.length; i++) {
       var x = cells[i][0], y = cells[i][1];
       ctx.cells.push([x, y]);
       var o = unitAt(s, x, y);
       var t = getTile(s, x, y);
+      visited.push([x, y, t]);
       if (t === 'river' || t === 'puddle') {
-        if (o) { addHit(ctx, o, u.power, 'direct'); cureBurn(s, o, ctx); }
+        if (o) { addHit(ctx, o, u.power, 'direct', [x, y]); cureBurn(s, o, ctx); }
         ctx.phrases.push('【新案】冷気が' + tileName(t) + 'に触れた');
+        walk(true);   // 冷気が水に触れて止まる → 触れた所から、つながった水が波で凍っていく（doFreeze の kindle）
         doFreeze(s, x, y, ctx, ev);
         return;
       }
       if (o) {
-        addHit(ctx, o, u.power, 'direct');
+        addHit(ctx, o, u.power, 'direct', [x, y]);
         cureBurn(s, o, ctx);
         if (!o.stuck) { o.stuck = true; ev.push({ type: 'mud', id: o.id, cells: [[x, y]], text: '【新案】' + unitLabel(s, o) + 'の足が凍りついた（次の移動は1回休み）' }); }
         ctx.phrases.push('【新案】冷気が' + unitLabel(s, o) + 'に当たった');
+        walk(true);
         return;
       }
-      if (t === 'fire' || t === 'smallfire') { setTile(s, x, y, 'empty'); ctx.phrases.push('【新案】冷気で' + tileName(t) + 'が消えた'); return; }
-      if (t === 'lava') { setTile(s, x, y, 'mountain'); ctx.phrases.push('【新案】冷気で溶岩が固まって山になった'); return; }
-      if (t === 'forest' || t === 'mountain' || t === 'volcano') { ctx.phrases.push('冷気が' + tileName(t) + 'に当たって止まった'); return; }
+      if (t === 'fire' || t === 'smallfire') { setTile(s, x, y, 'empty'); ctx.phrases.push('【新案】冷気で' + tileName(t) + 'が消えた'); walk(true); return; }
+      if (t === 'lava') { setTile(s, x, y, 'mountain'); ctx.phrases.push('【新案】冷気で溶岩が固まって山になった'); walk(true); return; }
+      if (t === 'forest' || t === 'mountain' || t === 'volcano') { ctx.phrases.push('冷気が' + tileName(t) + 'に当たって止まった'); walk(true); return; }
     }
+    walk(false);
     ctx.phrases.push('冷気は何にも当たらなかった');
   }
 
   // 【新案】噴火: 火が山に点くと、その山とつながった山（山脈）がまとめて火山になり、まわりへ溶岩があふれる
   //   あふれた先: 空き・小さな炎 → 溶岩、森 → 炎、川・水たまり・氷 → 冷えて山、ユニット → ダメージ（足元は小さな炎）
-  function doFunka(s, sx, sy, ctx, ev, done) {
+  // dir: 火がどちらへ進んで山に届いたか（途中の見せ方。火の魔法で点けたときは術者の向き）
+  function doFunka(s, sx, sy, ctx, ev, done, dir) {
     var range = [], seen = {}, dist = {};
     var queue = [[sx, sy]];
     seen[key(sx, sy)] = true; dist[key(sx, sy)] = 0;
@@ -1003,7 +1501,10 @@
         queue.push([n.x, n.y]);
       });
     }
-    range.forEach(function (c) { setTile(s, c[0], c[1], 'volcano'); done[key(c[0], c[1])] = true; });
+    // 途中の見せ方: 火が点いた山から、山脈ごと一気に火山になる（kindle。wave は点いた所からの歩数）
+    moment(s, ctx, 'fire', dir, 'kindle', range, function () {
+      range.forEach(function (c) { setTile(s, c[0], c[1], 'volcano'); done[key(c[0], c[1])] = true; });
+    }, [sx, sy]).wave = range.map(function (c) { return dist[key(c[0], c[1])]; });
     // 【新案・試し】溶岩なし（funka.lava が false）: 山脈が火山になるだけ。決め手ではない（決め手は風で桜吹雪）
     if (!B.funka.lava) {
       ctx.phrases.push('【新案】山脈' + range.length + 'つが火山になった');
@@ -1092,14 +1593,17 @@
     });
     if (!best) { ctx.phrases.push('火の渦になる場所がなく、風に火が乗っただけ'); setTile(s, x, y, 'fire'); return null; }
     var cells = best.sq, cx = 0, cy = 0, strong = [];
-    cells.forEach(function (c) {
-      cx += c[0]; cy += c[1];
-      var wasForest = burnsStrong(getTile(s, c[0], c[1]));
-      if (wasForest) strong.push(c);
-      var o = unitAt(s, c[0], c[1]);
-      if (o) addHit(ctx, o, wasForest ? B.fire.strongDamage : B.fire.weakDamage, wasForest ? 'finisher' : 'weakfire', c);
-      setTile(s, c[0], c[1], 'firewhirl');
-    });
+    // 途中の見せ方: 火が風に乗って、2×2がいっしょに渦になって燃え上がる（火が入ったマスから）
+    moment(s, ctx, 'fire', facing, 'kindle', cells, function () {
+      cells.forEach(function (c) {
+        cx += c[0]; cy += c[1];
+        var wasForest = burnsStrong(getTile(s, c[0], c[1]));
+        if (wasForest) strong.push(c);
+        var o = unitAt(s, c[0], c[1]);
+        if (o) addHit(ctx, o, wasForest ? B.fire.strongDamage : B.fire.weakDamage, wasForest ? 'finisher' : 'weakfire', c);
+        setTile(s, c[0], c[1], 'firewhirl');
+      });
+    }, [x, y]);
     var amount = strong.length ? B.fire.strongDamage : B.fire.weakDamage;
     var fin = { name: '火の渦', cells: cells, strong: strong, damage: amount, origin: [x, y] };
     ctx.finishers.push(fin);
@@ -1181,19 +1685,23 @@
     var hits = [];
     area.body.concat(area.ring).forEach(function (c) { var o = unitAt(s, c[0], c[1]); if (o) { hits.push(o); addHit(ctx, o, B.sentakuki.damage, 'finisher'); } });
     var shift = Math.max(1, Math.round(area.ring.length / 4));
-    if (slots.length >= 2) {
-      var contents = slots.map(function (c) { return { tile: getTile(s, c[0], c[1]), unit: unitAt(s, c[0], c[1]) }; });
-      var moves = [];
-      contents.forEach(function (c, k) {
-        var to = slots[(k + shift) % slots.length];
-        setTile(s, to[0], to[1], c.tile);
-        if (c.unit) moves.push({ id: c.unit.id, from: [c.unit.x, c.unit.y], to: to });
-      });
-      moves.forEach(function (m) { var w = findUnit(s, m.id); w.x = m.to[0]; w.y = m.to[1]; });
-      moves.forEach(function (m) { ev.push({ type: 'push', id: m.id, ok: true, from: m.from, to: m.to, text: unitLabel(s, findUnit(s, m.id)) + 'はセンタクキで回された' }); });
-    }
-    // 回し終えると竜巻は消え、何も残らない（輪は回ったまま）
-    area.body.forEach(function (c) { setTile(s, c[0], c[1], 'empty'); });
+    // 途中の見せ方: 輪が時計回りにぐるっと回り（輪の順に少しずつずらして光る）、真ん中の竜巻が消える
+    var spin = moment(s, ctx, 'senpu', dir || null, 'kindle', area.body.concat(area.ring), function () {
+      if (slots.length >= 2) {
+        var contents = slots.map(function (c) { return { tile: getTile(s, c[0], c[1]), unit: unitAt(s, c[0], c[1]) }; });
+        var moves = [];
+        contents.forEach(function (c, k) {
+          var to = slots[(k + shift) % slots.length];
+          setTile(s, to[0], to[1], c.tile);
+          if (c.unit) moves.push({ id: c.unit.id, from: [c.unit.x, c.unit.y], to: to });
+        });
+        moves.forEach(function (m) { var w = findUnit(s, m.id); w.x = m.to[0]; w.y = m.to[1]; });
+        moves.forEach(function (m) { ev.push({ type: 'push', id: m.id, ok: true, from: m.from, to: m.to, text: unitLabel(s, findUnit(s, m.id)) + 'はセンタクキで回された' }); });
+      }
+      // 回し終えると竜巻は消え、何も残らない（輪は回ったまま）
+      area.body.forEach(function (c) { setTile(s, c[0], c[1], 'empty'); });
+    }, [x, y]);
+    spin.wave = area.body.map(function () { return 0; }).concat(area.ring.map(function (c, i) { return i; }));
     var cells = area.body.concat(area.ring);
     var fin = { name: 'センタクキ', cells: cells, damage: B.sentakuki.damage };
     ctx.finishers.push(fin);
@@ -1220,11 +1728,15 @@
         queue.push([n.x, n.y]);
       });
     }
-    net.forEach(function (c) {
-      setTile(s, c[0], c[1], 'ice');
-      var o = unitAt(s, c[0], c[1]);
-      if (o && !o.stuck) { o.stuck = true; ev.push({ type: 'mud', id: o.id, cells: [[c[0], c[1]]], text: '【新案】' + unitLabel(s, o) + 'の足が氷に閉じこめられた（次の移動は1回休み）' }); }
-    });
+    // 途中の見せ方: 触れた所から、つながった水へ波で凍っていく（wave は触れた所からの歩数）
+    var frz = moment(s, ctx, 'ice', null, 'kindle', net, function () {
+      net.forEach(function (c) {
+        setTile(s, c[0], c[1], 'ice');
+        var o = unitAt(s, c[0], c[1]);
+        if (o && !o.stuck) { o.stuck = true; ev.push({ type: 'mud', id: o.id, cells: [[c[0], c[1]]], text: '【新案】' + unitLabel(s, o) + 'の足が氷に閉じこめられた（次の移動は1回休み）' }); }
+      });
+    }, [sx, sy]);
+    frz.wave = net.map(function (c) { return dist[key(c[0], c[1])]; });
     var fin = { name: '凍結', cells: net, damage: 0, water: net.length };
     ctx.finishers.push(fin);
     ev.push({ type: 'finisher', name: '凍結', isNew: true, origin: [sx, sy], cells: net, wave: net.map(function (c) { return dist[key(c[0], c[1])]; }), damage: 0,
@@ -1297,11 +1809,14 @@
   //   引き寄せたあとでオバケヤシキの中と隣にいる全員に一定のダメージ。中にいた者はとらわれる
   function doHaunt(s, x, y, ctx, ev) {
     var house = [[x, y]];
-    house.forEach(function (c) {
-      setTile(s, c[0], c[1], 'haunted');
-      var o = unitAt(s, c[0], c[1]);
-      if (o && !o.stuck) { o.stuck = true; ev.push({ type: 'mud', id: o.id, cells: [c], text: '【新案】' + unitLabel(s, o) + 'はオバケヤシキに閉じこめられた（次の移動は1回休み）' }); }
-    });
+    // 途中の見せ方: 死の森に火が灯って、オバケヤシキが建つ（引き寄せは、そのあとの出来事で動く）
+    moment(s, ctx, 'fire', null, 'kindle', house, function () {
+      house.forEach(function (c) {
+        setTile(s, c[0], c[1], 'haunted');
+        var o = unitAt(s, c[0], c[1]);
+        if (o && !o.stuck) { o.stuck = true; ev.push({ type: 'mud', id: o.id, cells: [c], text: '【新案】' + unitLabel(s, o) + 'はオバケヤシキに閉じこめられた（次の移動は1回休み）' }); }
+      });
+    }, [x, y]);
     darkPull(s, house, B.haunt.pullRange, ev, 'はオバケヤシキに引き寄せられた');
     var inHouse = {};
     house.forEach(function (c) { inHouse[key(c[0], c[1])] = true; });
@@ -1378,20 +1893,36 @@
     return out;
   }
 
+  // 【試し】草に水で森（ideas.grassWater。オーナー 11/10）: 草むらに水が当たると、水を吸って森に育つ。入でなければ何もしない
+  //   水の魔法・川・風で運ばれた水のどれでも同じ。水の魔法と川は、そこで止まる（森で止まるのと同じ）
+  function soakThicket(s, x, y, ctx) {
+    if (!B.ideas.grassWater || getTile(s, x, y) !== 'thicket') return false;
+    setTile(s, x, y, 'forest');
+    ctx.cells.push([x, y]);
+    ctx.grows.push({ origin: [x, y], tile: 'forest', cells: [[x, y]], tiles: ['forest'], wave: [0], blocked: [], pushed: [] });
+    return true;
+  }
+  var SOAK_STOP = '【試し】草むらが水を吸って森になった';
+
   // 1本の川: (sx, sy) の次のマスから d の向きへ。空き・水たまり・蜃気楼・草むらを川にして進む（川・氷はそのまま越える）。
+  //   【試し】grassWater が入なら、草むらは水を吸って森になり、川はそこで止まる（soakThicket）
   //   人（味方・敵）のマスでは止まらずに流れ続け、その人の足元も川になる（オーナー 10/30。人へのダメージはない）。
   //   村には流れこんで村を押し流し（壊れる）、そのまま流れ続ける（オーナー 10/31）。
   //   ほかの置きもの（トロッコ）の手前、ほかの自然で止まり、炎は消して止まる。overHill(cx, cy, 前のマス) が true の山のマスは、山のまま越える（山肌を下る）
   function runRiver(s, sx, sy, d, ctx, overHill) {
     var F = DIRS[d], g = { origin: [sx, sy], tile: 'river', cells: [], tiles: [], wave: [], blocked: [], pushed: [] }, stop = null, prev = [sx, sy], over = 0, flooded = [];
+    var visited = [];   // 途中の見せ方: 川が通ったマス（山肌を下るマスも）
     for (var i = 1; ; i++) {
       var cx = sx + F.dx * i, cy = sy + F.dy * i;
       if (!inBounds(s, cx, cy)) { stop = '盤の端まで流れた'; break; }
+      visited.push([cx, cy, getTile(s, cx, cy)]);
       if (overHill && overHill(cx, cy, prev)) { prev = [cx, cy]; over++; continue; }
       prev = [cx, cy];
       var o = unitAt(s, cx, cy), t = getTile(s, cx, cy);
+      if (isAiry(t)) t = 'empty';   // 風・花びらのマスも流れる（isAiry）
       if (o && o.kind === 'village') { addHit(ctx, o, o.hp, 'flood', [cx, cy]); flooded.push(unitLabel(s, o) + 'に川が流れこんだ'); }
       else if (o && o.side === 'object') { stop = unitLabel(s, o) + 'の手前で止まった'; g.blocked.push([cx, cy]); break; }
+      if (soakThicket(s, cx, cy, ctx)) { stop = SOAK_STOP; break; }
       if (t === 'empty' || t === 'puddle' || t === 'mirage' || t === 'thicket') {
         setTile(s, cx, cy, 'river');
         ctx.cells.push([cx, cy]);
@@ -1403,6 +1934,7 @@
       stop = tileName(t) + 'で止まった';
       break;
     }
+    walkMoments(s, ctx, 'water', d, visited, !!stop && stop !== '盤の端まで流れた', 'river-' + d);   // 途中の見せ方: 川が1マスずつ流れ下る
     if (g.cells.length) { ctx.grows.push(g); ctx.phrases.push(F.name + 'へ川が' + g.cells.length + 'マス流れた'); }
     Array.prototype.push.apply(ctx.phrases, flooded);
     if (stop) ctx.phrases.push(stop);
@@ -1418,7 +1950,14 @@
     var at = ctx.phrases.length;
     ctx.phrases.push('');
     var ways = 0;
-    (sl === 'peak' ? DIR_ORDER : [sl]).forEach(function (d) { if (runRiver(s, x, y, d, ctx, down)) ways++; });
+    var lines = [];
+    (sl === 'peak' ? DIR_ORDER : [sl]).forEach(function (d) { var m0 = ctx.trace.length; if (runRiver(s, x, y, d, ctx, down)) ways++; lines.push(ctx.trace.splice(m0)); });
+    // 途中の見せ方: 何本も流れ出すときは、それぞれの k 歩目を同じ拍（beat）にする。画面は同じ拍の瞬間をいっしょに再生する（4方向へ同時に流れ下る）
+    var most = Math.max.apply(null, lines.map(function (l) { return l.length; }).concat([0]));
+    for (var k = 0; k < most; k++) {
+      var beat = lines.length > 1 ? (ctx.beats = (ctx.beats || 0) + 1) : 0;
+      lines.forEach(function (l) { if (!l[k]) return; if (beat) l[k].beat = beat; ctx.trace.push(l[k]); });
+    }
     ctx.phrases[at] = sl === 'peak' ? '山の頂上に当たって、' + ways + '方向へ川が流れ出した' : '山の斜面に当たって、下りの' + DIRS[sl].name + 'へ川が流れ出した';
   }
 
@@ -1433,19 +1972,25 @@
     var plainPuddle = B.waterPuddle && !growOn && !B.tutorial.slope;   // 水だけなら水たまり、が育つ・②の決まりでなく標準の決まりとして効いている
     var growing = false, left = 0, river = null;   // 【育つ】水たまりから川に育っている途中か、あと何マス進めるか、育った川のマス
     var pondLen = B.shape.frontOne ? 1 : B.waterLength;
+    // 途中の見せ方: 水が通ったマス。山に当たって川が流れ出す前と、流れ終えたあとに瞬間にする（flushWater）
+    var visited = [], flushed = 0;
+    var flushWater = function (stopped) { walkMoments(s, ctx, 'water', facing, visited.slice(flushed), stopped); flushed = visited.length; };
     for (var i = 1; ; i++) {
       if (!sourced && !growing && i > pondLen) break;   // 【縮尺】正面1マスなら池（水たまり）も1マス
       if (growing && B.grow.riverLength > 0 && left <= 0) break;
       var x = from.x + F.dx * i, y = from.y + F.dy * i;
       if (!inBounds(s, x, y)) { if (sourced || growing) stop = '盤の端まで流れた'; break; }
       ctx.cells.push([x, y]);
+      visited.push([x, y, getTile(s, x, y)]);
       var o = unitAt(s, x, y);
       var t = getTile(s, x, y);
+      if (isAiry(t)) t = 'empty';   // 風・花びらのマスも流れる（isAiry）
       if (o) {
-        addHit(ctx, o, u.power, 'direct'); cureBurn(s, o, ctx); stop = unitLabel(s, o) + 'に当たって止まった';
+        addHit(ctx, o, u.power, 'direct', [x, y]); cureBurn(s, o, ctx); stop = unitLabel(s, o) + 'に当たって止まった';
         // 人の足元にも自然ができる（オーナー 10/30: 人のいないマスと同じ作用）: 空き・水たまり・蜃気楼・草むらは水たまり（元の池なら川）、炎は消える
         if (B.ideas.natureUnderUnits && !sourced && !growing) {
-          if (t === 'empty' || t === 'puddle' || t === 'mirage' || t === 'thicket') { setTile(s, x, y, puddleOn ? 'puddle' : 'river'); made++; }
+          if (soakThicket(s, x, y, ctx)) ctx.phrases.push('【試し】足元の草むらが水を吸って森になった');
+          else if (t === 'empty' || t === 'puddle' || t === 'mirage' || t === 'thicket') { setTile(s, x, y, puddleOn ? 'puddle' : 'river'); made++; }
           else if (t === 'fire' || t === 'smallfire') { setTile(s, x, y, 'empty'); ctx.phrases.push('足元の' + tileName(t) + 'を消した'); }
         }
         break;
@@ -1453,6 +1998,7 @@
       if (growing) {
         // 【育つ】育つ川は、空き・水たまり・草むらを川にして進む。ユニット・森・山・丘・火山・泥沼で止まり、炎は消して止まる
         left--;
+        if (soakThicket(s, x, y, ctx)) { stop = SOAK_STOP; break; }
         if (t === 'empty' || t === 'puddle' || t === 'mirage' || t === 'thicket') { setTile(s, x, y, 'river'); made++; river.cells.push([x, y]); river.tiles.push('river'); river.wave.push(river.cells.length - 1); continue; }
         if (t === 'river' || t === 'ice') continue;
         if (t === 'fire' || t === 'smallfire') { setTile(s, x, y, 'empty'); stop = tileName(t) + 'を消して止まった'; break; }
@@ -1475,6 +2021,7 @@
       if (t === 'mountain' && !sourced && B.tutorial.slope) {
         if (made) ctx.phrases.push(pondName + 'ができた（' + made + 'マス）');
         pond = made; made = 0; sourced = true;
+        flushWater(true);   // 途中の見せ方: 水が山に当たって止まり、そこから川が流れ下る
         slopeRivers(s, x, y, ctx);
         break;
       }
@@ -1487,6 +2034,7 @@
         }
         continue;
       }
+      if (soakThicket(s, x, y, ctx)) { stop = SOAK_STOP; break; }   // 【試し】草に水で森（入のときだけ）
       if (t === 'empty' || t === 'puddle' || t === 'mirage' || t === 'thicket') {
         // 【育つ】低い草むらは水に沈む。入なら源流までは水たまり。
         //   水だけなら水たまり（waterPuddle）で変わるのは空きだけ: 水たまり・蜃気楼に水が流れると、今までどおり川に戻る
@@ -1509,6 +2057,7 @@
       stop = tileName(t) + 'で止まった';
       break;
     }
+    flushWater(!!stop && stop !== '盤の端まで流れた');
     if (made) ctx.phrases.push(sourced || growing ? '川が' + made + 'マス流れた' : pondName + 'ができた（' + made + 'マス）');
     if (stop) ctx.phrases.push(stop);
     if (!made && !pond && !stop && !sourced) ctx.phrases.push('水の上を流れた');
@@ -1517,16 +2066,61 @@
     else if (whirlHit) growTornado(s, whirlHit[0], whirlHit[1], facing, ctx, ev, '【新案】つむじ風が水を巻き上げて竜巻になった');
   }
 
+  // 押されたものが何かに当たったときの組み合わせ（オーナー 12/04「自然×魔法の表と同じ考え方で、例外の処理ではなく組み合わせの表として持つ」）
+  //   mover: 押されたもの（'rock' = 岩、'any' = 何でも）。into: 押された先にあるもの（地形の名前か、'squish' = 岩でつぶれる者）
+  //   result: 'crush'  先の者が倒れ、押されたものはそのマスへ進む
+  //           'break'  押されたものと先の地形が両方壊れる（地形は空きになる）
+  //           'fall'   押されたものが落ちる（盤から消える。味方も同じ）
+  //   表にない組み合わせは、ふつうの押し: 先が通れて誰もいなければ1マス進む。ふさがっていれば動かない
+  var PUSH_TABLE = [
+    { mover: 'rock', into: 'squish',  result: 'crush' },   // 岩 × スライム
+    { mover: 'rock', into: 'crumble', result: 'break' },   // 岩 × 崩れる壁
+    { mover: 'any',  into: 'abyss',   result: 'fall' }     // 人・敵・岩 × 奈落
+  ];
+  function pushResult(s, o, nx, ny) {
+    var who = unitAt(s, nx, ny), tile = getTile(s, nx, ny);
+    var into = who ? (who.squish ? 'squish' : null) : tile;
+    var mover = o.side === 'object' ? o.kind : 'unit';
+    var hit = PUSH_TABLE.filter(function (r) { return r.into === into && (r.mover === 'any' || r.mover === mover); })[0];
+    return hit ? hit.result : null;
+  }
+  // 押されて消える（落ちる・壊れる）。倒れたのと同じく、盤から外す
+  function pushedAway(s, o, ev) { o.hp = 0; removeDead(s, ev); }
+
   // o を dir へ1マス押す（風で運ぶ・【育つ】盛り上がる山の押し出し）。押せたら true
-  //   動かない置きもの・盤の端・通れないマス・ユニットがいるときは押せない。氷の上は滑り、泥沼に入ればはまる
+  //   動かない置きもの・盤の端・通れないマス・ユニットがいるときは押せない（組み合わせの表 PUSH_TABLE にあるものは表のとおり）。
+  //   氷の上は滑り、泥沼に入ればはまる
   function pushOne(s, o, dir, ev, okText) {
     var F = DIRS[dir];
     var cx = o.x, cy = o.y, nx = cx + F.dx, ny = cy + F.dy;
-    var why = null;
+    var why = null, combo = null;
     if (isFixed(o)) why = '動かない';
     else if (!inBounds(s, nx, ny)) why = '盤の端';
+    else if ((combo = pushResult(s, o, nx, ny))) why = null;
     else if (!isPassable(getTile(s, nx, ny))) why = tileName(getTile(s, nx, ny)) + 'があって通れない';
     else if (unitAt(s, nx, ny)) why = unitLabel(s, unitAt(s, nx, ny)) + 'がいる';
+    if (combo === 'crush') {
+      var under = unitAt(s, nx, ny);
+      ev.push({ type: 'push', id: o.id, ok: true, combo: 'crush', from: [cx, cy], to: [nx, ny], target: under.id,
+        text: unitLabel(s, o) + 'が' + unitLabel(s, under) + 'を押しつぶした' });
+      pushedAway(s, under, ev);
+      o.x = nx; o.y = ny;
+      return true;
+    }
+    if (combo === 'break') {
+      ev.push({ type: 'push', id: o.id, ok: true, combo: 'break', from: [cx, cy], to: [nx, ny],
+        text: unitLabel(s, o) + 'が' + tileName(getTile(s, nx, ny)) + 'に当たって、両方壊れた' });
+      setTile(s, nx, ny, 'empty');
+      pushedAway(s, o, ev);
+      return true;
+    }
+    if (combo === 'fall') {
+      ev.push({ type: 'push', id: o.id, ok: true, combo: 'fall', from: [cx, cy], to: [nx, ny],
+        text: unitLabel(s, o) + 'は' + tileName(getTile(s, nx, ny)) + 'に落ちた' });
+      o.x = nx; o.y = ny;
+      pushedAway(s, o, ev);
+      return true;
+    }
     if (why) {
       ev.push({ type: 'push', id: o.id, ok: false, text: unitLabel(s, o) + 'は押されなかった（' + why + '）' });
       return false;
@@ -1565,27 +2159,36 @@
         limit = i + B.grow.galeLength - 1;
         ctx.phrases.push('【育つ】' + tileName(t) + 'に風が重なって強風に育った');
       }
-      if (t === 'mountain') { ctx.phrases.push('山の陰で風が止まった'); blocked = true; break; }   // 溶岩は低いので、風はその上を吹き抜ける
-      if (t === 'tornado') { ctx.phrases.push('【新案】風が竜巻に吸いこまれた'); blocked = true; break; }
-      if (t === 'whirlwind' && B.tornadoRecipe === 'windWind') { whirl = [x, y]; ctx.cells.push([x, y]); break; }
-      if (t === 'sakura' || t === 'hillsakura' || (t === 'volcano' && B.sakura.from === 'fire')) { volcano = [x, y]; ctx.cells.push([x, y]); break; }
-      if (t === 'volcano') { ctx.phrases.push('火山の陰で風が止まった'); blocked = true; break; }
-      if (t === 'haunted') { ctx.phrases.push('オバケヤシキで風が止まった'); blocked = true; break; }
-      if (t === 'fire' || t === 'smallfire' || t === 'firewhirl') { origin = [x, y]; ctx.cells.push([x, y]); break; }
+      // 途中の見せ方: 風が1マスずつ吹いていき（pass）、ぶつかった所で止まる（stop）か、炎・火山に当たる（fan）
+      if (t === 'mountain') { moment(s, ctx, 'wind', facing, 'stop', [[x, y]]); ctx.phrases.push('山の陰で風が止まった'); blocked = true; break; }   // 溶岩は低いので、風はその上を吹き抜ける
+      if (t === 'tornado') { moment(s, ctx, 'wind', facing, 'stop', [[x, y]]); ctx.phrases.push('【新案】風が竜巻に吸いこまれた'); blocked = true; break; }
+      if (t === 'whirlwind' && B.tornadoRecipe === 'windWind') { moment(s, ctx, 'wind', facing, 'fan', [[x, y]]); whirl = [x, y]; ctx.cells.push([x, y]); break; }
+      if (t === 'sakura' || t === 'hillsakura' || (t === 'volcano' && B.sakura.from === 'fire')) { moment(s, ctx, 'wind', facing, 'fan', [[x, y]]); volcano = [x, y]; ctx.cells.push([x, y]); break; }
+      if (t === 'volcano') { moment(s, ctx, 'wind', facing, 'stop', [[x, y]]); ctx.phrases.push('火山の陰で風が止まった'); blocked = true; break; }
+      if (t === 'haunted') { moment(s, ctx, 'wind', facing, 'stop', [[x, y]]); ctx.phrases.push('オバケヤシキで風が止まった'); blocked = true; break; }
+      if (t === 'crumble') { moment(s, ctx, 'wind', facing, 'stop', [[x, y]]); ctx.phrases.push(tileName(t) + 'で風が止まった'); blocked = true; break; }   // 崩れる壁は風では壊れない（壊れるのは岩が当たったときだけ）
+      // 炎の上に人が立っていても、炎が先（オーナー 12/04「ユーザーに都合いいように。炎が先」）。火を吹くドラゴンのステージがこれを使う
+      if (t === 'fire' || t === 'smallfire' || t === 'firewhirl') { moment(s, ctx, 'wind', facing, 'fan', [[x, y]]); origin = [x, y]; ctx.cells.push([x, y]); break; }
       path.push([x, y]);
       ctx.cells.push([x, y]);
-      if (B.ideas.windClearsMirage && t === 'mirage') { setTile(s, x, y, 'empty'); ctx.phrases.push('【新案】風で蜃気楼が晴れた'); }
+      moment(s, ctx, 'wind', facing, 'pass', [[x, y]], function () {
+        if (B.ideas.windClearsMirage && t === 'mirage') { setTile(s, x, y, 'empty'); ctx.phrases.push('【新案】風で蜃気楼が晴れた'); }
+      });
+      // 風は最初に当たったもの（人・敵・置きもの）で止まり、そのものを風下へ押す（オーナー 12/04。前は通り道を吹き抜け、通り道の者をすべて運んだ）
+      if (unitAt(s, x, y)) break;
     }
     // 【新案】水を運ぶ: 通り道の川は水たまりになり、その川より風下の通り道の空きも水たまりになる
     var firstRiver = -1;
     path.forEach(function (c, j) { if (firstRiver < 0 && getTile(s, c[0], c[1]) === 'river') firstRiver = j; });
     if (firstRiver >= 0) {
-      var wet = 0;
+      var wet = 0, soaked = 0;
       for (var j = firstRiver; j < path.length; j++) {
         var tt = getTile(s, path[j][0], path[j][1]);
-        if (tt === 'river' || tt === 'empty') { setTile(s, path[j][0], path[j][1], 'puddle'); wet++; }
+        if (soakThicket(s, path[j][0], path[j][1], ctx)) soaked++;   // 【試し】運ばれた水を草むらが吸って森に（入のときだけ）
+        else if (tt === 'river' || tt === 'empty' || isAiry(tt)) { setTile(s, path[j][0], path[j][1], 'puddle'); wet++; }
       }
       ctx.phrases.push('【新案】川の水を' + F.name + 'へ運んだ（水たまり' + wet + 'マス）');
+      if (soaked) ctx.phrases.push('【試し】運ばれた水を吸って、草むら' + soaked + 'マスが森になった');
     }
     // 遠いマスから順にユニットを運ぶ
     for (var k = path.length - 1; k >= 0; k--) {
@@ -1593,7 +2196,7 @@
       var nx = cx + F.dx, ny = cy + F.dy;
       var o = unitAt(s, cx, cy);
       if (!o) continue;
-      addHit(ctx, o, u.power, 'direct');
+      addHit(ctx, o, u.power, 'direct', [cx, cy]);
       var moved = pushOne(s, o, facing, ev, unitLabel(s, o) + 'を' + F.name + 'へ1マス運んだ');
       // 【育つ】強風の通り道の者は、もう1マス運ぶ（押せなくなったら、泥沼にはまったらそこで止まる）
       if (moved && galeAt >= 0 && k >= galeAt && getTile(s, o.x, o.y) !== 'mud') pushOne(s, o, facing, ev, '【育つ】強風で' + unitLabel(s, o) + 'をさらに' + F.name + 'へ1マス運んだ');
@@ -1602,15 +2205,15 @@
       growTornado(s, whirl[0], whirl[1], facing, ctx, ev);
     } else if (breezeMode) {
       // 【新案・試し】風の形のマスに、風が残る（空きだけ。ユニットがいてもよい）。ターン終了で消える
-      if (!origin && !volcano) {
+      if (!origin && !volcano && B.breezeStays !== false) {   // breezeStays: 切ると風は何も残さない（外はオーナー 12/04「一旦残さない」。区画はターンとの兼ね合いを考え中なので今のまま）
         var left = 0, galeLeft = 0, gale = null;
         path.forEach(function (c, j) {
           var tt = getTile(s, c[0], c[1]);
           if (galeAt >= 0 && j >= galeAt) {
             // 【育つ】強風の通り道は、空きと風のマスに強風が残る
             if (!gale) { gale = { origin: c.slice(), tile: 'gale', cells: [], tiles: [], wave: [], blocked: [], pushed: [] }; ctx.grows.push(gale); }
-            if ((tt === 'empty' || tt === 'breeze')) { setTile(s, c[0], c[1], 'gale'); galeLeft++; gale.cells.push(c.slice()); gale.tiles.push('gale'); gale.wave.push(j - galeAt); }
-          } else if (tt === 'empty') { setTile(s, c[0], c[1], 'breeze'); left++; }
+            if ((tt === 'empty' || tt === 'breeze' || tt === 'petals')) { setTile(s, c[0], c[1], 'gale'); galeLeft++; gale.cells.push(c.slice()); gale.tiles.push('gale'); gale.wave.push(j - galeAt); }
+          } else if (tt === 'empty' || tt === 'petals') { setTile(s, c[0], c[1], 'breeze'); left++; }   // 花びらは風が吹き払う（isAiry）
         });
         if (left) ctx.phrases.push('【新案】' + tileName('breeze') + 'が' + left + 'マス吹いている（ターン終了まで）');
         if (galeLeft) ctx.phrases.push('【育つ】強風が' + galeLeft + 'マス吹いている（ターン終了まで）');
@@ -1623,6 +2226,7 @@
         ctx.phrases.push('【新案】吹き抜けた先につむじ風が残った');
       }
     }
+    path.forEach(function (c) { retouch(s, ctx, c[0], c[1]); });   // 途中の見せ方: 吹き抜けたあとに残った風・運ばれた水を、吹き抜けた瞬間に書き足す
     if (origin) {
       ctx.phrases.push(tileName(getTile(s, origin[0], origin[1])) + 'に風が当たった');
       doSpread(s, origin[0], origin[1], facing, ctx, ev, galeAt >= 0 ? B.grow.galeSpreadBonus : 0);   // 【育つ】強風で起こした燃え広がりは遠くまで走る
@@ -1658,13 +2262,14 @@
     else placeOrIgnite(s, u, facing, ctx, ev);
     castEv.cells = ctx.cells;
     if (ctx.grows.length) castEv.grows = ctx.grows;   // 【育つ】育ったマスと、育てなかったマス（見せ方用）
+    if (ctx.trace.length) castEv.trace = ctx.trace;   // 途中の見せ方: 魔法が触れた瞬間の並び（見せ方用。ui.js の midPlay）
     var any = ctx.phrases.length || ctx.order.length;
     castEv.text = label + 'が' + DIRS[facing].name + 'へ' + magicName(u.magic) + 'の魔法（' + MAGIC_INFO[u.magic].verb + '）→ ' +
       (ctx.phrases.length ? summarize(ctx.phrases) : (any ? '' : '何も起きなかった'));
     castEv.text = castEv.text.replace(/ → $/, '');
     applyHits(s, ctx, ev);
     ctx.after.forEach(function (fn) { fn(); });
-    if (s.ex) exMissions(s, ev);   // 展示ステージ③: ミッション（火山を作る）
+    runConditions(s, 'afterShot', ev);   // 条件: 撃ったあと（ミッション「火山を作る」など）
     return ctx;
   }
 
@@ -1768,8 +2373,12 @@
     if (!mv) return reachInfo(s, u);
     var here = { dist: {}, order: [[u.x, u.y]] };
     here.dist[key(u.x, u.y)] = 0;
-    if (u.stuck || u.x !== mv.to[0] || u.y !== mv.to[1]) return here;
+    if (u.x !== mv.to[0] || u.y !== mv.to[1]) return here;
+    // 動いた味方の泥沼は、このターンの移動ではまったもの（はまっている味方は動けないので）。元の位置から数え直すときは、はまる前として数える（オーナー 11/03「移動させた後ももう一度触ったら変えられる」）
+    var wasStuck = u.stuck;
+    u.stuck = false;
     var r = reachInfo(s, u, mv.from), dist = {}, order = [];
+    u.stuck = wasStuck;
     r.order.forEach(function (c) {
       var o = unitAt(s, c[0], c[1]);
       if (o && o !== u) return;   // 元の位置に、もうほかの駒がいる
@@ -1782,10 +2391,9 @@
   function reachableCells(s, unitId) {
     var u = findUnit(s, unitId);
     if (!u) return {};
-    if (restancing(u)) { var here = {}; here[key(u.x, u.y)] = 0; return here; }   // 【一斉】構え直しは動けない
     return u.side === 'ally' ? moveInfo(s, u).dist : reachInfo(s, u).dist;
   }
-  // 【一斉】このターンもう構えた（か待機した）味方が、構え直すところか
+  // 【一斉】このターンもう構えた（か待機した）味方が、構え直すところか（構え・待機・移動は発動まで何度でも直せる。オーナー 11/03）
   function restancing(u) { return simulOn() && !!u && u.side === 'ally' && !u.npc && u.acted; }
 
   function moveUnit(s, u, x, y, dist, ev) {
@@ -1796,6 +2404,7 @@
   }
   // 味方を to へ動かす（dist: 元の位置からの歩数。0 は元の位置へ戻る＝移動の取り消し）
   function allyStep(s, u, to, dist, ev) {
+    if (u.moved) delete u.stuck;   // 動き直し: このターンの移動ではまった泥沼は、はまる前に戻す（行き先が泥沼なら、またはまる）
     if (dist === 0) {
       var back = [u.x, u.y];
       u.x = to[0]; u.y = to[1];
@@ -1807,20 +2416,18 @@
     moveUnit(s, u, to[0], to[1], dist, ev);
     u.moved = { from: origin, to: [to[0], to[1]] };
   }
-  // 奪取: 宝のマスで止まると宝を持つ。持ったまま帰り口で止まったら勝ち（勝ったら true）
+  // 味方が自分で移動を終えたとき。奪取: 宝のマスで止まると宝を持つ。条件（味方が移動を終えたとき）を見て、決着したら true
   function arrive(s, u, ev) {
     var m = s.mission;
-    if (!m || missionType(s) !== 'retrieve') return false;
-    if (!m.carrier && m.treasure && m.treasure[0] === u.x && m.treasure[1] === u.y) {
+    if (m && missionType(s) === 'retrieve' && !m.carrier && m.treasure && m.treasure[0] === u.x && m.treasure[1] === u.y) {
       m.carrier = u.id; m.treasure = null;
       ev.push({ type: 'treasure', id: u.id, cells: [[u.x, u.y]], text: unitLabel(s, u) + 'が宝を持った（持っている間は撃てない）' });
     }
-    if (m.carrier === u.id && inCells(m.exit, u.x, u.y)) {
+    if (m && m.carrier === u.id && inCells(m.exit, u.x, u.y)) {
       ev.push({ type: 'treasure', id: u.id, cells: [[u.x, u.y]], text: unitLabel(s, u) + 'が宝を持って帰り口に着いた' });
-      setResult(s, ev, 'win', '宝を持ち帰った！（勝利）');
-      return true;
     }
-    return false;
+    runConditions(s, 'allyMoved', ev);
+    return !!s.result;
   }
 
   // ---------------------------------------------------------------
@@ -1851,8 +2458,8 @@
     var dir = opts.dir || u0.facing;
     if (!DIRS[dir]) return fail(s0, '向きが正しくない');
     var same = to[0] === u0.x && to[1] === u0.y;
-    var dist = same ? 0 : again ? undefined : moveInfo(s0, u0).dist[key(to[0], to[1])];
-    if (dist === undefined) return fail(s0, again ? '構え直しでは動けない（向きと構えだけ）' : u0.stuck ? '泥沼にはまっていて動けない' : 'そこへは移動できない');
+    var dist = same ? 0 : moveInfo(s0, u0).dist[key(to[0], to[1])];   // 【一斉】構え直しでも動ける（元の位置から数える。オーナー 11/03）
+    if (dist === undefined) return fail(s0, u0.stuck && !u0.moved ? '泥沼にはまっていて動けない' : 'そこへは移動できない');
     if (opts.shoot !== false && !canShoot(s0, u0, to)) return fail(s0, '宝を持っている間は撃てない（待機だけ）');
 
     var s = clone(s0);
@@ -1861,7 +2468,7 @@
     function step() {
       if (ev.length > mark) { steps.push({ state: clone(s), events: ev.slice(mark) }); mark = ev.length; }
     }
-    if (u.stuck && !again && !u.moved) {   // このターンに動いて泥沼にはまったのなら、休むのは次のターン
+    if (u.stuck && !again && !u.moved && !simulOn()) {   // このターンに動いて泥沼にはまったのなら、休むのは次のターン。【一斉】休みはターンの終わりに数える
       unstick(u);
       ev.push({ type: 'mudSkip', id: u.id, text: unitLabel(s, u) + 'は泥沼にはまっていて動けない（1回休み）' });
     }
@@ -1884,6 +2491,7 @@
         text: unitLabel(s, u) + 'は' + DIRS[dir].name + 'を向いて' + magicName(u.magic) + 'の魔法を' + (first ? '構えた' : '構え直した') + '（発動 ' + no + '番目）' });
     } else {
       shoot(s, u, dir, ev);
+      runConditions(s, 'afterFire', ev);   // 条件: 一回の発動がぜんぶ終わったあと（1人ずつでは、その味方が撃ち終えたら）
     }
     step();
     return { ok: true, state: s, events: ev, steps: steps };
@@ -1896,7 +2504,7 @@
     var u0 = findUnit(s0, unitId);
     if (!u0 || u0.side !== 'ally') return fail(s0, '味方を選んでいない');
     if (u0.npc) return fail(s0, '構える味方には指示できない');
-    if (u0.acted) return fail(s0, restancing(u0) ? '構え直しでは動けない（向きと構えだけ）' : 'この味方はもう行動した');
+    if (u0.acted && !restancing(u0)) return fail(s0, 'この味方はもう行動した');   // 【一斉】構え・待機のあとも、発動までは動き直せる（オーナー 11/03）
     if (!to || (to[0] === u0.x && to[1] === u0.y)) return fail(s0, 'もうそこにいる');
     var dist = moveInfo(s0, u0).dist[key(to[0], to[1])];
     if (dist === undefined) return fail(s0, u0.stuck ? '泥沼にはまっていて動けない' : 'そこへは移動できない');
@@ -1908,7 +2516,7 @@
     return { ok: true, state: s, events: ev, steps: [{ state: clone(s), events: ev.slice() }] };
   }
 
-  // 【一斉】構えた順を並べ替える（delta: -1 で1つ前へ、+1 で1つ後ろへ）。構える味方（いつも最後）は動かせない
+  // 【一斉】構えた順を並べ替える（delta: -1 で1つ前へ、+1 で1つ後ろへ）。構える味方（ステージで決めた番）は動かせない
   function reorderStance(s0, unitId, delta) {
     var list = alliesOf(s0).filter(function (a) { return !a.npc && a.stance; }).sort(function (a, b) { return a.stance.n - b.stance.n; });
     var i = -1;
@@ -1921,6 +2529,21 @@
     return { ok: true, state: s, events: [{ type: 'reorder', id: a.id, text: unitLabel(s, a) + 'の発動を' + (j + 1) + '番目にした' }], steps: [] };
   }
 
+  // 【一斉】ターンの始めに、操作できる味方を全員「構え」にする（オーナー 11/03「デフォルトで魔法を構えていて、そのままターン終了しても撃つ」）。
+  //   向きは今の向き。順番は前のターンの順（s.lastOrder。待機した味方はそのうしろ）、1ターン目は味方の並び順。宝を持っている味方は待機
+  //   構え・待機・移動は発動を押すまで何度でも直せる（act・move）。1人ずつ（single）のときは何もしない
+  function armAllies(s) {
+    if (!simulOn()) return;
+    var order = (s.lastOrder || []).slice();
+    controllableOf(s).forEach(function (a) { if (order.indexOf(a.id) < 0) order.push(a.id); });
+    var n = 0;
+    order.forEach(function (id) {
+      var a = findUnit(s, id);
+      if (!a || a.side !== 'ally' || a.npc) return;
+      a.acted = true;
+      if (canShoot(s, a, [a.x, a.y])) a.stance = { n: ++n }; else delete a.stance;
+    });
+  }
   function allAlliesActed(s) {
     var al = controllableOf(s);   // 構える味方は数えない
     return al.length > 0 && al.every(function (a) { return a.acted; });
@@ -1999,7 +2622,9 @@
     var allyIds = [], allyDmg = 0, targetIds = [];
     var isTarget = {};
     missionTargets(s).forEach(function (t) { isTarget[t.id] = true; });
-    if (laterEv.some(function (e) { return e.type === 'damage' && e.side === 'enemy'; })) harm = true;
+    // ターン終了で敵がダメージを受ける手は選ばない。ただし火傷のダメージは、どの手でも受けるので数えない
+    //   （前は数えていたので、火傷を負った敵はどの手も選べず、その場で止まっていた。11/28）
+    if (laterEv.some(function (e) { return e.type === 'damage' && e.side === 'enemy' && e.src !== 'burnStatus'; })) harm = true;
     ctx.order.forEach(function (id) {
       var t = findUnit(s, id), h = ctx.hits[id];
       if (!t || h.amount <= 0) return;
@@ -2047,27 +2672,32 @@
   //   2. その時点の盤面で、自分や他の敵がダメージを受ける組み合わせは選ばない
   //   3. 残りから狙い（人数・近い人・自然）で選ぶ。同点なら 移動が短い → 見つけた順（上右下左の幅優先）→ 向き（上右下左）
   //   4. 狙いで点が付く組み合わせがなければ、一番近い味方へ最大2マス進んで、その方を向く
-  function planEnemy(s, e) {
+  //   noMove: 動かずに、今の位置で予告だけ決める（1ターン目。敵は置いた所から始まる。オーナー 11/03。IMPROVE_ターンの流れ 段1）
+  function planEnemy(s, e, noMove) {
     if (e.stand === 'still') return { to: [e.x, e.y], dir: e.facing, dist: 0, kind: 'still' };   // 動かない: 移動も予告もしない
     // 進む: ターンの始めには何もしない（移動と魔法はセットで、敵の発動のときに行う。marchPhase）
     if (e.stand === 'march') return { to: [e.x, e.y], dir: e.facing, dist: 0, kind: 'march' };
     // 突進: ターンの始めに村へ走る（rushMove）。予告は出さない
+    if (e.stand === 'rush' && noMove) return { to: [e.x, e.y], dir: e.facing, dist: 0, kind: 'rush' };
     if (e.stand === 'rush') { var rr = rushRoute(s, e); return { to: rr && rr.stop ? rr.path[rr.stop - 1] : [e.x, e.y], dir: e.facing, dist: 0, kind: 'rush' }; }
     // 展示ステージ③: ボスは前へ1マス進んで一撃を予告（ふさがれていたら進まない）。取り巻きは風の人へまっすぐ進み、隣に来たら体当たりを予告
     if (e.stand === 'boss') {
-      var bs = e.stuck ? null : bossStep(s, e);
-      return { to: bs || [e.x, e.y], dir: e.facing, dist: bs ? 1 : 0, kind: 'boss', blocked: !bs && !e.stuck };
+      var bs = e.stuck || noMove ? null : bossStep(s, e);
+      return { to: bs || [e.x, e.y], dir: e.facing, dist: bs ? 1 : 0, kind: 'boss', blocked: !bs && !e.stuck && !noMove };
     }
     if (e.stand === 'float') {
       var fr = floatRoute(s, e), ft = fr.target ? findUnit(s, fr.target) : null;
+      if (noMove && fr.path.length) return { to: [e.x, e.y], dir: e.facing, dist: 0, kind: 'float', noIntent: true };   // 動かない: 隣でなければ予告もしない
       var fdir = fr.adjacent && ft ? faceToward(fr.to[0], fr.to[1], ft) : e.facing;
       if (!fr.adjacent && fr.path.length) { var fl = fr.path.length > 1 ? fr.path[fr.path.length - 2] : [e.x, e.y]; fdir = stepDirOf(fl, fr.to); }
       return { to: fr.to, dir: fdir, dist: fr.path.length, kind: 'float', noIntent: !fr.adjacent };
     }
     if (!alliesOf(s).length) return null;
+    // 気づく範囲の外: 動かず、その場で今の向きに撃つ（吐き続ける。オーナー 11/28「吐き続ける」）
+    if (!awake(s, e)) return { to: [e.x, e.y], dir: e.facing, dist: 0, kind: 'idle' };
     var allies = alliesOf(s).filter(function (a) { return !hidden(s, a, e); });
     if (!allies.length) return { to: [e.x, e.y], dir: e.facing, dist: 0, kind: 'lost' };
-    var info = reachInfo(s, e);
+    var info = noMove ? { order: [[e.x, e.y]], dist: (function () { var d = {}; d[key(e.x, e.y)] = 0; return d; })() } : reachInfo(s, e);   // noMove: 今の位置だけ
     // 「的」: 的があれば一番近い的へ向かう。的がない（宝がまだ拾われていない・戦闘）なら「近い人」と同じ
     var targets = e.aim === 'target' ? missionTargets(s) : [];
     var aim = e.aim === 'target' && !targets.length ? 'near' : e.aim;
@@ -2131,17 +2761,18 @@
   }
 
   // 1. 敵の移動と予告（敵の順に1体ずつ）
-  function enemyPlanPhase(s, ev, step) {
+  // 敵の移動と予告。noMove: 動かずに予告だけ（1ターン目。オーナー 11/03「味方から動くのを基本に」。2ターン目からは前のターンの終わりに動く）
+  function enemyPlanPhase(s, ev, step, noMove) {
     var ids = enemiesOf(s).map(function (e) { return e.id; });
     ids.forEach(function (id) {
       if (s.result) return;
       var e = findUnit(s, id);
       if (!e) return;
       e.intent = false;
-      if (e.stand === 'rush') { rushMove(s, e, ev, step); return; }   // 突進: 村へ走って、隣なら体当たり
-      var plan = planEnemy(s, e);
+      if (e.stand === 'rush') { if (!noMove) rushMove(s, e, ev, step); return; }   // 突進: 村へ走って、隣なら体当たり（1ターン目は走らない）
+      var plan = planEnemy(s, e, noMove);
       if (!plan || plan.kind === 'still' || plan.kind === 'march') { e.intent = false; return; }
-      if (e.stuck) {
+      if (e.stuck && !noMove) {
         unstick(e);
         ev.push({ type: 'mudSkip', id: e.id, text: unitLabel(s, e) + 'は泥沼にはまっていて動けない（1回休み）' });
       }
@@ -2252,7 +2883,7 @@
   var RUSH_BLOCK = { puddle: true, mud: true };
   function rushOpen(s, e, x, y) {
     var t = getTile(s, x, y), o = unitAt(s, x, y);
-    return isPassable(t) && !RUSH_BLOCK[t] && (!o || o === e);
+    return WALKS.rush(t) && (!o || o === e);   // 地形の決まりは、条件の道の部品（walk: 'rush'）と同じもの
   }
   function villageNextTo(s, x, y) {
     var vs = objectsOf(s, 'village');
@@ -2315,35 +2946,16 @@
     var v = reach ? villageNextTo(s, goal[0], goal[1]) : null;
     return { id: e.id, from: [e.x, e.y], path: path, reach: reach, village: v ? v.id : null, stop: stop };
   }
-  // ステージ②（mission.defense.sealWin）: 村への道をふさぎきったら、プレイヤーがキーでクリアにできる（勝手には勝たない。オーナー 10/17）
-  function sealReady(s) { return !s.result && missionType(s) === 'defense' && !!B.mission.defense.sealWin && rushSealed(s); }
+  // クリアできるようにする条件（canClear。防衛のひな形の「村への道をふさぎきったら」）が成り立っていたら、プレイヤーがキーでクリアにできる
+  //   （勝手には勝たない。オーナー 10/17）。条件の中身は expandTemplate の seal: 敵が全員突進の敵で、どの敵からも増援の出てくる所からも、
+  //   突進の敵の通り方（WALKS.rush）でどの村の隣へも行けない。人は動くので数えず、地形だけで見る（味方が道に立っているだけでは、ふさいだことにならない）
+  function sealReady(s) { return !!clearReady(s); }
   function claimSeal(s0) {
-    if (!sealReady(s0)) return fail(s0, 'まだ村への道をふさいでいない');
+    var c = clearReady(s0);
+    if (!c) return fail(s0, 'まだ村への道をふさいでいない');
     var s = clone(s0), ev = [];
-    setResult(s, ev, 'win', '村への道をふさいだ！（勝利）');
+    setResult(s, ev, 'win', condText(s, c, true));
     return { ok: true, state: s, events: ev, steps: [{ state: clone(s), events: ev.slice() }] };
-  }
-  // ふさぎきったか: 敵が全員突進の敵で、どの敵からも増援の出てくる所からも、どの村の隣へも行けない。
-  //   人は動くので数えず、地形（と村）だけで見る。味方が道に立っているだけでは、ふさいだことにならない
-  function rushSealed(s) {
-    var es = enemiesOf(s);
-    if (!objectsOf(s, 'village').length || es.some(function (e) { return e.stand !== 'rush'; })) return false;
-    var starts = es.map(function (e) { return [e.x, e.y]; });
-    if (s.spawn) starts.push([s.spawn.x, s.spawn.y]);
-    var seen = {}, queue = [];
-    starts.forEach(function (c) { if (!seen[key(c[0], c[1])]) { seen[key(c[0], c[1])] = true; queue.push(c); } });
-    if (!queue.length) return false;
-    while (queue.length) {
-      var c = queue.shift();
-      if (villageNextTo(s, c[0], c[1])) return false;
-      neighbors(s, c[0], c[1]).forEach(function (n) {
-        var k = key(n.x, n.y), t = getTile(s, n.x, n.y), o = unitAt(s, n.x, n.y);
-        if (seen[k] || !isPassable(t) || RUSH_BLOCK[t] || (o && o.kind === 'village')) return;
-        seen[k] = true;
-        queue.push([n.x, n.y]);
-      });
-    }
-    return true;
   }
   // 突進の敵が走る（＋体当たり）。使った道を返す
   function rushMove(s, e, ev, step) {
@@ -2379,7 +2991,7 @@
   //   ボス: 大きい体（size×size）。1ターンに1マス、向いている方へ進み（体の全部が入れるときだけ）、体の前の stage3.bossReach 列に一撃を予告する。
   //   取り巻き: 浮いている。地形に関係なく、風の人へまっすぐ進む（縦横で差の大きい方から。味方・敵・村のマスは通り抜けるが、止まれない）。
   //            風の人の隣に来たら体当たりを予告する。ボスの後ろから stage3.spawnEvery ターンごとに湧き続ける（上限 stage3.spawnMax）
-  //   火山の熱（timePasses）・桜吹雪の扇（doSakuraStorm）・ミッション（exMissions）・ヒントの数え（exTurnEnd）
+  //   火山の熱（timePasses）・桜吹雪の扇（doSakuraStorm）・ヒントの数え（exTurnEnd）。ボスの勝ち負けとミッションは条件（ひな形 boss・tileMission）
   // ---------------------------------------------------------------
   function bodyCells(u, x, y) {
     var n = u.size || 1, out = [];
@@ -2436,15 +3048,6 @@
     // 通り抜けの途中で進めなくなったら、止まれるマスまで戻る
     while (path.length && !free(x, y)) { path.pop(); x = path.length ? path[path.length - 1][0] : e.x; y = path.length ? path[path.length - 1][1] : e.y; }
     return { path: path, to: [x, y], adjacent: near(x, y), target: w.id };
-  }
-  // ミッション（s.ex.missions: [{ id, tile }]）: その自然が盤面に初めてできたら達成
-  function exMissions(s, ev) {
-    (s.ex.missions || []).forEach(function (m) {
-      s.exDone = s.exDone || {};
-      if (s.exDone[m.id] || s.tiles.indexOf(m.tile) < 0) return;
-      s.exDone[m.id] = true;
-      ev.push({ type: 'mission', id: m.id, cells: [], text: 'ミッション達成: ' + (m.name || m.id) });
-    });
   }
   // ターン終了処理のあと: ヒントの数え（山がないまま・火山があるのに桜吹雪なし）と、取り巻きが湧く
   function exTurnEnd(s, ev, step) {
@@ -2570,7 +3173,7 @@
     for (var y = 0; y < rowsOf(s); y++) {
       for (var x = 0; x < s.size; x++) {
         var ft = getTile(s, x, y);
-        if (!isPlant(ft)) continue;   // 森と【育つ】草むらへ燃え移る
+        if (!isPlant(ft) && !isVillage(unitAt(s, x, y))) continue;   // 森と【育つ】草むら、村（オーナー 11/03）へ燃え移る
         if (neighbors(s, x, y).some(function (n) { var nt = getTile(s, n.x, n.y); return nt === 'fire' || nt === 'firewhirl'; })) out.push([x, y]);
       }
     }
@@ -2586,6 +3189,7 @@
       if (s.tiles[i] !== 'fire' || skip[i]) continue;
       var a = (old[i] || 0) + 1;
       var life = (s.fireLife && s.fireLife[i]) || B.fire.burnOutTurns;   // 【育つ】植物が燃えた炎は植物ごとの長さ
+      if (!(life > 0)) continue;   // 0 は燃え尽きない（オーナー 11/03）。年齢も数えない
       if (a >= life) cells.push([i % s.size, Math.floor(i / s.size)]);
       else age[i] = a;
     }
@@ -2593,72 +3197,172 @@
   }
 
   // 時間で変わる自然（燃え移り・炎の上のダメージ・火傷・燃え尽き・小さな炎が消える・花びらが散る・風がやむ・火の渦が解ける）
-  function timePasses(s, ev, step) {
-    // 1. 炎が隣の森へ燃え移る（処理開始時の盤面で同時に判定）
-    var caught = fireSpreadCells(s);
-    var caughtGrass = caught.filter(function (c) { return getTile(s, c[0], c[1]) === 'thicket'; }).length;
-    caught.forEach(function (c) { setTile(s, c[0], c[1], 'fire'); });
-    var caughtWhat = !caughtGrass ? '森' : caughtGrass === caught.length ? '草むら' : '森・草むら';
-    if (caught.length) ev.push({ type: 'fireSpread', cells: caught, text: '炎が隣の' + caughtWhat + 'へ燃え移った（' + caught.length + 'マス）' });
-    step();
+  //   中身は種類ごとの部品（timeCatch など）に分けてある。ターン終了はそれを決まった順にまとめて呼ぶ。
+  //   外のページ（adventure.html）は、同じ部品を種類ごと・マスごとに呼ぶ（timeTargets・timeStep。オーナー 12/04「全部こっちがいじれるように」）。
+  //   only: そのマス（[[x,y]…]）・その者（['E1'…]）だけ。省略で全部
+  function onlySet(only) {
+    if (!only) return null;
+    var o = {};
+    only.forEach(function (c) { o[Array.isArray(c) ? key(c[0], c[1]) : c] = true; });
+    return o;
+  }
+  function inOnly(f, x, y) { return !f || !!f[key(x, y)]; }
 
-    // 2. 炎の上にいる者にダメージ
-    var burnEv = [];
+  // 1. 炎が隣の森へ燃え移る（処理開始時の盤面で同時に判定）。燃え移ったマスを返す
+  function timeCatch(s, ev, only) {
+    var f = onlySet(only);
+    var caught = fireSpreadCells(s).filter(function (c) { return inOnly(f, c[0], c[1]); });
+    var caughtV = [], what = {};
+    caught.forEach(function (c) {
+      var o = unitAt(s, c[0], c[1]);
+      if (isVillage(o)) caughtV.push(o);
+      what[isVillage(o) ? '村' : getTile(s, c[0], c[1]) === 'thicket' ? '草むら' : '森'] = true;
+    });
+    // 途中の見せ方（段3）: 隣の炎から火が移る。同時に決まるので、全部いっしょ（同じ拍）。火の元は上・右・下・左の順で最初の炎
+    var catchTrace = caught.map(function (c, i) {
+      var d = DIR_ORDER.filter(function (k) { var nt = getTile(s, c[0] - DIRS[k].dx, c[1] - DIRS[k].dy); return nt === 'fire' || nt === 'firewhirl'; })[0];
+      return { by: 'fire', body: 'catch-' + i, dir: d, what: 'spread', at: [c[0], c[1]], cells: [{ x: c[0], y: c[1], from: getTile(s, c[0], c[1]), to: 'fire' }], beat: 1 };
+    });
+    caught.forEach(function (c) { setTile(s, c[0], c[1], 'fire'); });
+    var caughtWhat = ['森', '草むら', '村'].filter(function (w) { return what[w]; }).join('・');
+    if (caught.length) ev.push({ type: 'fireSpread', cells: caught, trace: catchTrace, text: '炎が隣の' + caughtWhat + 'へ燃え移った（' + caught.length + 'マス）' });
+    // 燃え移った村は壊れる（removeDead は下の 2 のダメージのあと。村が壊れた数は防衛の負けに数える）
+    caughtV.forEach(function (o) {
+      var amount = o.hp;
+      o.hp = 0;
+      ev.push({ type: 'damage', id: o.id, side: o.side, amount: amount, src: 'burn', cells: [[o.x, o.y]], text: '炎が' + unitLabel(s, o) + 'に燃え移った' });
+    });
+    return caught;
+  }
+
+  // 2. 炎の上にいる者にダメージ
+  function onFire(s, u) { return u.hp > 0 && (getTile(s, u.x, u.y) === 'fire' || getTile(s, u.x, u.y) === 'firewhirl'); }   // hp: いま燃え移って壊れた村
+  function timeFireDamage(s, ev, only) {
+    var f = onlySet(only);
     s.units.forEach(function (u) {
-      if (getTile(s, u.x, u.y) === 'fire' || getTile(s, u.x, u.y) === 'firewhirl') {
+      if (f && !f[u.id]) return;
+      if (onFire(s, u) && !isSolid(u)) {
         u.hp -= B.fireTileDamage;
-        burnEv.push({ type: 'damage', id: u.id, side: u.side, amount: B.fireTileDamage, src: 'burn', cells: [[u.x, u.y]], text: '炎の上の' + unitLabel(s, u) + 'に' + B.fireTileDamage + 'ダメージ（残りHP ' + Math.max(0, u.hp) + '）' });
+        ev.push({ type: 'damage', id: u.id, side: u.side, amount: B.fireTileDamage, src: 'burn', cells: [[u.x, u.y]], text: '炎の上の' + unitLabel(s, u) + 'に' + B.fireTileDamage + 'ダメージ（残りHP ' + Math.max(0, u.hp) + '）' });
       }
     });
-    // 火山の隣（と上）にいる者に熱のダメージ（敵にも味方にも。溶岩は火山のマスから出ない）。前は展示ステージ③だけ、10/29 からどのシナリオでも
-    if (B.stage3.heat > 0) s.units.forEach(function (u) {
-      if (u.side === 'object' || u.hp <= 0) return;
-      var hot = bodyCells(u).some(function (c) {
-        return getTile(s, c[0], c[1]) === 'volcano' || neighbors(s, c[0], c[1]).some(function (nb) { return getTile(s, nb.x, nb.y) === 'volcano'; });
-      });
-      if (!hot) return;
-      u.hp -= B.stage3.heat;
-      burnEv.push({ type: 'damage', id: u.id, side: u.side, amount: B.stage3.heat, src: 'heat', cells: [[u.x, u.y]], text: '火山の熱で' + unitLabel(s, u) + 'に' + B.stage3.heat + 'ダメージ（残りHP ' + Math.max(0, u.hp) + '）' });
+  }
+  // 火山の隣（と上）にいる者に熱のダメージ（敵にも味方にも。溶岩は火山のマスから出ない）。前は展示ステージ③だけ、10/29 からどのシナリオでも
+  function nearVolcano(s, u) {
+    if (u.side === 'object' || u.hp <= 0) return false;
+    return bodyCells(u).some(function (c) {
+      return getTile(s, c[0], c[1]) === 'volcano' || neighbors(s, c[0], c[1]).some(function (nb) { return getTile(s, nb.x, nb.y) === 'volcano'; });
     });
-    burnEv.forEach(function (e) { ev.push(e); });
-    // 2b. 火傷のダメージ（残り回数を1つ減らす）
+  }
+  function timeHeat(s, ev, only) {
+    if (!(B.stage3.heat > 0)) return;
+    var f = onlySet(only);
     s.units.forEach(function (u) {
+      if (f && !f[u.id]) return;
+      if (!nearVolcano(s, u) || isSolid(u)) return;
+      u.hp -= B.stage3.heat;
+      ev.push({ type: 'damage', id: u.id, side: u.side, amount: B.stage3.heat, src: 'heat', cells: [[u.x, u.y]], text: '火山の熱で' + unitLabel(s, u) + 'に' + B.stage3.heat + 'ダメージ（残りHP ' + Math.max(0, u.hp) + '）' });
+    });
+  }
+  // 2b. 火傷のダメージ（残り回数を1つ減らす）
+  function timeBurnStatus(s, ev, only) {
+    var f = onlySet(only);
+    s.units.forEach(function (u) {
+      if (f && !f[u.id]) return;
       if (!(u.burn > 0)) return;
       u.hp -= B.fire.burnDamage;
       u.burn -= 1;
       ev.push({ type: 'damage', id: u.id, side: u.side, amount: B.fire.burnDamage, src: 'burnStatus', cells: [[u.x, u.y]],
         text: '火傷で' + unitLabel(s, u) + 'に' + B.fire.burnDamage + 'ダメージ（残りHP ' + Math.max(0, u.hp) + '）' + (u.burn ? '、火傷はあと' + u.burn + '回' : '、火傷が治った') });
     });
-    removeDead(s, ev);
-    checkResult(s, ev);
-    step();
+  }
 
-    // 2c. 炎が燃え尽きる（できてからターン終了を burnOutTurns 回迎えたら空きに戻る。いま燃え移った炎はここから数える）
-    var out2 = burnOutCells(s, caught);
+  // 2c. 炎が燃え尽きる（できてから燃え尽きの数えを burnOutTurns 回迎えたら空きに戻る。fresh: いま燃え移った炎はここから数える）
+  function timeBurnOut(s, ev, fresh) {
+    var out2 = burnOutCells(s, fresh);
     out2.cells.forEach(function (c) { setTile(s, c[0], c[1], 'empty'); });
     s.fireAge = out2.age;
     if (out2.cells.length) ev.push({ type: 'burnOut', cells: out2.cells, text: '炎が燃え尽きた（' + out2.cells.length + 'マス）' });
-    step();
+  }
 
-    // 3. 小さな炎が消える・花びらが散る・風がやむ・火の渦が解ける
-    function sweep(from, to) {
-      var cells = [];
-      for (var y = 0; y < rowsOf(s); y++) {
-        for (var x = 0; x < s.size; x++) if (getTile(s, x, y) === from) { setTile(s, x, y, to); cells.push([x, y]); }
-      }
-      return cells;
+  // 3. 小さな炎が消える・花びらが散る・風がやむ・強風がやむ・火の渦が解ける
+  //   小さな炎は、つけた側の次の手番が来るまで燃える（オーナー 11/28「案Aでいい」）。
+  //   このターンに敵がつけた小さな炎（s.enemyFire）は、ここでは消えず、味方の手番のあいだ残る（敵の次の発動の前に消える。endTurn）
+  var FADES = {
+    smallfire: { to: 'empty', type: 'smallfireOut', text: function (n) { return '小さな炎が消えた（' + n + 'マス）'; } },
+    petals:    { to: 'empty', type: 'smallfireOut', text: function (n) { return '【新案】花びらが散った（' + n + 'マス）'; } },
+    breeze:    { to: 'empty', type: 'smallfireOut', text: function (n) { return '【新案】吹いていた風がやんだ（' + n + 'マス）'; } },
+    gale:      { to: 'empty', type: 'smallfireOut', text: function (n) { return '【育つ】強風がやんだ（' + n + 'マス）'; } },
+    firewhirl: { to: 'fire',  type: 'fireSpread',   text: function (n) { return '【新案】火の渦が解けて炎になった（' + n + 'マス）'; } }
+  };
+  var FADE_ORDER = ['smallfire', 'petals', 'breeze', 'gale', 'firewhirl'];
+  function fadeCells(s, tile) {
+    var keep = {};
+    if (tile === 'smallfire') (s.enemyFire || []).forEach(function (c) { keep[key(c[0], c[1])] = true; });
+    var cells = [];
+    for (var y = 0; y < rowsOf(s); y++) {
+      for (var x = 0; x < s.size; x++) if (getTile(s, x, y) === tile && !keep[key(x, y)]) cells.push([x, y]);
     }
-    var gone = sweep('smallfire', 'empty');
-    if (gone.length) ev.push({ type: 'smallfireOut', cells: gone, text: '小さな炎が消えた（' + gone.length + 'マス）' });
-    var fallen = sweep('petals', 'empty');
-    if (fallen.length) ev.push({ type: 'smallfireOut', cells: fallen, text: '【新案】花びらが散った（' + fallen.length + 'マス）' });
-    var calm = sweep('breeze', 'empty');
-    if (calm.length) ev.push({ type: 'smallfireOut', cells: calm, text: '【新案】吹いていた風がやんだ（' + calm.length + 'マス）' });
-    var calmGale = sweep('gale', 'empty');
-    if (calmGale.length) ev.push({ type: 'smallfireOut', cells: calmGale, text: '【育つ】強風がやんだ（' + calmGale.length + 'マス）' });
-    var undone = sweep('firewhirl', 'fire');
-    if (undone.length) ev.push({ type: 'fireSpread', cells: undone, text: '【新案】火の渦が解けて炎になった（' + undone.length + 'マス）' });
+    return cells;
+  }
+  function timeFade(s, ev, tile, only) {
+    var F = FADES[tile], f = onlySet(only);
+    var cells = fadeCells(s, tile).filter(function (c) { return inOnly(f, c[0], c[1]); });
+    cells.forEach(function (c) { setTile(s, c[0], c[1], F.to); });
+    if (cells.length) ev.push({ type: F.type, cells: cells, text: F.text(cells.length) });
+  }
+
+  function timePasses(s, ev, step) {
+    var caught = timeCatch(s, ev);
     step();
+    timeFireDamage(s, ev);
+    timeHeat(s, ev);
+    timeBurnStatus(s, ev);
+    removeDead(s, ev);
+    checkResult(s, ev);
+    step();
+    timeBurnOut(s, ev, caught);
+    step();
+    FADE_ORDER.forEach(function (t) { timeFade(s, ev, t); });
+    step();
+  }
+
+  // 外から呼ぶ: 時間で変わるものの種類（外のページは、これを種類ごと・マスごとに進める）
+  //   catch 燃え移り／fireDamage 炎の上のダメージ／heat 火山の熱／burn 火傷／burnOut 燃え尽き（数えを1つ進める）／
+  //   smallfire・petals・breeze・gale・firewhirl 消える・やむ・解ける
+  var TIME_PARTS = ['catch', 'fireDamage', 'heat', 'burn', 'burnOut'].concat(FADE_ORDER);
+  var TIME_UNIT_PARTS = { fireDamage: true, heat: true, burn: true };   // マスではなく、者（id）に起きるもの
+  // いまその種類の変化が起きうるマス（[[x,y]…]）か者（['E1'…]）。burnOut は数えなので、いつも空
+  function timeTargets(s, part) {
+    if (part === 'catch') return fireSpreadCells(s);
+    if (FADES[part]) return fadeCells(s, part);
+    if (part === 'fireDamage') return s.units.filter(function (u) { return onFire(s, u); }).map(function (u) { return u.id; });
+    if (part === 'heat') return B.stage3.heat > 0 ? s.units.filter(function (u) { return nearVolcano(s, u); }).map(function (u) { return u.id; }) : [];
+    if (part === 'burn') return s.units.filter(function (u) { return u.burn > 0; }).map(function (u) { return u.id; });
+    return [];
+  }
+  // その種類の変化を1回起こす（only でマス・者を絞れる）。part が 'all' なら、ターン終了と同じ順でまとめて
+  function timeStep(s0, part, only) {
+    if (s0.result) return fail(s0, '勝負はもうついている');
+    if (part !== 'all' && TIME_PARTS.indexOf(part) < 0) return fail(s0, '時間で変わるものの種類が正しくない');
+    var s = clone(s0);
+    var ev = [], steps = [], mark = 0;
+    function step() {
+      if (ev.length > mark) { steps.push({ state: clone(s), events: ev.slice(mark) }); mark = ev.length; }
+    }
+    if (part === 'all') timePasses(s, ev, step);
+    else {
+      if (part === 'catch') timeCatch(s, ev, only);
+      else if (part === 'fireDamage') timeFireDamage(s, ev, only);
+      else if (part === 'heat') timeHeat(s, ev, only);
+      else if (part === 'burn') timeBurnStatus(s, ev, only);
+      else if (part === 'burnOut') timeBurnOut(s, ev, null);
+      else timeFade(s, ev, part, only);
+      removeDead(s, ev);
+      checkResult(s, ev);
+      step();
+    }
+    return { ok: true, state: s, events: ev, steps: steps };
   }
 
   // 味方の手番のあと: 敵の魔法の発動 → ターン終了処理 → 次のターンの敵の移動と予告
@@ -2671,19 +3375,35 @@
     }
     // このターン行動しなかった味方は、泥沼の1回休みを使ったことにする
     //   （このターンに動いて泥沼にはまった味方は、次のターンに休む）
-    alliesOf(s).forEach(function (a) { if (!a.acted && a.stuck && !a.moved) unstick(a); });
+    //   【一斉】泥沼で休んでいた味方（動いていない）は、構えていても、ここで休みを使ったことにする
+    alliesOf(s).forEach(function (a) { if ((!a.acted || simulOn()) && a.stuck && !a.moved) unstick(a); });
 
     // 3a. 構える味方の魔法の発動（敵より先）。【一斉】味方の構えを構えた順に発動（構える味方はその最後）
     if (simulOn()) {
+      s.lastOrder = stanceList(s).filter(function (a) { return !a.npc; }).map(function (a) { return a.id; });   // 次のターンの最初の順番
       if (stanceList(s).length) {
         ev.push({ type: 'phase', text: '── 構えの発動（構えた順） ──' });
         fireStances(s, ev, step);
+        runConditions(s, 'afterFire', ev);   // 条件: 一回の発動がぜんぶ終わったあと
+        step();
       }
       alliesOf(s).forEach(function (a) { delete a.stance; });
     } else if (alliesOf(s).some(function (a) { return a.npc && a.intent; })) {
       ev.push({ type: 'phase', text: '── 構える味方の発動 ──' });
       allyFirePhase(s, ev, step);
+      runConditions(s, 'afterFire', ev);   // 条件: 一回の発動がぜんぶ終わったあと（構える味方が撃ち終えたら）
+      step();
     }
+
+    // 2b. 敵が前のターンにつけた小さな炎は、敵の次の手番（いまの発動の前）に消える（オーナー 11/28「案Aでいい」。timePasses）
+    if (!s.result && s.enemyFire && s.enemyFire.length) {
+      var oldFire = s.enemyFire.filter(function (c) { return getTile(s, c[0], c[1]) === 'smallfire'; });
+      oldFire.forEach(function (c) { setTile(s, c[0], c[1], 'empty'); });
+      if (oldFire.length) ev.push({ type: 'smallfireOut', cells: oldFire, text: '敵の小さな炎が消えた（' + oldFire.length + 'マス）' });
+      step();
+    }
+    s.enemyFire = [];
+    var smallBefore = s.tiles.map(function (t) { return t === 'smallfire'; });
 
     // 3. 敵の魔法の発動
     if (!s.result && s.enemyActs && enemiesOf(s).some(function (e) { return e.intent; })) {
@@ -2696,6 +3416,8 @@
       ev.push({ type: 'phase', text: '── 敵の移動と魔法 ──' });
       marchPhase(s, ev, step);
     }
+    // 敵の手番でついた小さな炎を覚える（ターン終了では消えず、味方の手番のあいだ残る）
+    s.tiles.forEach(function (t, i) { if (t === 'smallfire' && !smallBefore[i]) s.enemyFire.push([i % s.size, Math.floor(i / s.size)]); });
 
     // 3c. 護衛: トロッコがゴールへ1マス進む
     if (!s.result) wagonPhase(s, ev, step);
@@ -2707,11 +3429,8 @@
       timePasses(s, ev, step);
     }
 
-    // 4b. 防衛: 決まったターンのターン終了処理が終わったとき、村が残っていれば勝ち
-    if (!s.result && missionType(s) === 'defense' && s.turn >= B.mission.defense.turns && objectsOf(s, 'village').length) {
-      setResult(s, ev, 'win', 'ターン' + s.turn + 'を守り切った。村は無事！（勝利）');
-      step();
-    }
+    // 4b. 条件: ターン終了処理のあと（防衛「決まったターンまで村が残れば勝ち」など）
+    if (!s.result) { runConditions(s, 'turnEnd', ev); step(); }
 
     // 4c. 構える味方がいるシナリオ: 敵が残ったままターン終了を迎えた回数（外したときのヒントに使う）
     if (!s.result && alliesOf(s).some(isNpc) && enemiesOf(s).length) s.misses = (s.misses || 0) + 1;
@@ -2721,14 +3440,20 @@
     // 4e. 展示ステージ③: ヒントの数えと、取り巻きが湧く
     if (!s.result && s.ex) exTurnEnd(s, ev, step);
 
-    // 5. 次のターン: 構える味方が構え直す → 敵の移動と予告
+    // 5. 次のターンの用意: 構える味方が構え直す → 敵の移動と予告（このターンの終わりに。オーナー 11/03「前のターンの終わり」）→ 次のターン開始
+    //   敵は置いた所から1ターン目を始め（startBattle）、2ターン目からは前のターンの終わりに動いて予告する。味方から動くのが基本
+    if (!s.result) {
+      alliesOf(s).forEach(function (a) { a.acted = false; delete a.moved; });
+      armAllies(s);   // 【一斉】全員、前のターンの順で構える
+      allyReadyPhase(s, ev, step);
+      if (s.enemyActs && enemiesOf(s).length) {
+        ev.push({ type: 'phase', text: '── 敵の移動と予告（ターン' + s.turn + 'の終わり） ──' });
+        enemyPlanPhase(s, ev, step);
+      }
+    }
     if (!s.result) {
       s.turn += 1;
-      alliesOf(s).forEach(function (a) { a.acted = false; delete a.moved; });
       ev.push({ type: 'turnStart', text: '── ターン' + s.turn + ' 開始 ──' });
-      step();
-      allyReadyPhase(s, ev, step);
-      if (s.enemyActs) enemyPlanPhase(s, ev, step);
     }
     step();
     return { ok: true, state: s, events: ev, steps: steps };
@@ -2741,8 +3466,9 @@
     function step() {
       if (ev.length > mark) { steps.push({ state: clone(s), events: ev.slice(mark) }); mark = ev.length; }
     }
+    armAllies(s);   // 【一斉】全員、味方の並び順で構える（オーナー 11/03）
     allyReadyPhase(s, ev, step);
-    if (s.enemyActs) enemyPlanPhase(s, ev, step);
+    if (s.enemyActs) enemyPlanPhase(s, ev, step, true);   // 1ターン目: 敵は置いた所から動かずに予告（味方から動く。オーナー 11/03）
     step();
     return { ok: true, state: s, events: ev, steps: steps };
   }
@@ -2813,6 +3539,7 @@
       grows = grows.concat(ctx.grows);
       cells[a.id] = ctx.cells;
     });
+    runConditions(sim, 'afterFire', ev);
     var tileChanges = [];
     for (var i = 0; i < sim.tiles.length; i++) {
       if (sim.tiles[i] !== startTiles[i]) tileChanges.push({ x: i % sim.size, y: Math.floor(i / sim.size), from: startTiles[i], to: sim.tiles[i] });
@@ -2878,6 +3605,7 @@
     if (s.result) return out;
     (B.nextHints || []).forEach(function (h) {
       if (h.recipe && [].concat(h.recipe).indexOf(B.tornadoRecipe) < 0) return;
+      if (h.idea && !B.ideas[h.idea]) return;
       var seen = {};
       for (var y = 0; y < rowsOf(s); y++) {
         for (var x = 0; x < s.size; x++) {
@@ -2953,6 +3681,7 @@
     if (simulOn()) {   // 【一斉】味方の構え（構えた順。構える味方は最後）
       stanceList(s).forEach(function (a0) { fire(out.allies, a0, true); });
     } else alliesOf(s).filter(function (a) { return a.npc && a.intent; }).forEach(function (a0) { fire(out.allies, a0); });
+    if (out.allies.length) runConditions(sim, 'afterFire', []);   // 条件: 一回の発動がぜんぶ終わったあと（ここで決着するなら、敵の予告は消える）
     if (s.enemyActs) enemiesOf(s).filter(function (e) { return e.intent; }).forEach(function (e0) { fire(out.enemies, e0); });
     if (sim.result) return out;
     // 「進む」敵: 発動のあとの盤面で、次に進むマスと、そこから撃つ魔法（enemies に入る。from は進んだ先）
@@ -2979,8 +3708,8 @@
       if (!sum[e.id]) { sum[e.id] = { id: e.id, amount: 0, side: e.side }; out.burn.push(sum[e.id]); }
       sum[e.id].amount += e.amount;
     });
-    var held = missionType(later) === 'defense' && later.turn >= B.mission.defense.turns && objectsOf(later, 'village').length;   // 守り切って終わる
-    if (s.enemyActs && !later.result && !held) {
+    runConditions(later, 'turnEnd', laterEv);   // 条件: ターン終了処理のあと（守り切って終わるなら、増援も突進もない）
+    if (s.enemyActs && !later.result) {
       spawnPhase(later, [], function () {});
       enemiesOf(later).filter(function (e) { return e.stand === 'rush'; }).map(function (e) { return e.id; }).forEach(function (id) {
         var e = findUnit(later, id);
@@ -3049,8 +3778,7 @@
   function editSetMission(s0, type) {
     if (!MISSION_INFO[type]) return fail(s0, 'お題がない');
     var s = clone(s0);
-    if (!s.mission) s.mission = newMission(type);
-    s.mission.type = type;
+    setTemplate(s, type, templateParams(s0));
     return ok(s);
   }
 
@@ -3123,7 +3851,17 @@
     if (!u0 || u0.side !== 'ally') return fail(s0, '味方がいない');
     var s = clone(s0);
     var u = findUnit(s, unitId);
-    if (on) u.npc = true; else { delete u.npc; delete u.intent; }
+    if (on) u.npc = true; else { delete u.npc; delete u.intent; delete u.fireAt; }
+    return ok(s);
+  }
+  // 構える味方の発動の番を決める（n: 1から。0 で最後）
+  function editSetFireAt(s0, unitId, n) {
+    var u0 = findUnit(s0, unitId);
+    if (!u0 || u0.side !== 'ally' || !u0.npc) return fail(s0, '構える味方がいない');
+    n = Number(n) || 0;
+    if (!validFireAt(n)) return fail(s0, '発動の番が正しくない');
+    var s = clone(s0), u = findUnit(s, unitId);
+    if (n) u.fireAt = n; else delete u.fireAt;
     return ok(s);
   }
 
@@ -3180,12 +3918,22 @@
     s.result = null;
     s.resultText = null;
     s.fireAge = {};
+    s.enemyFire = [];
     if (s.fireLife) s.fireLife = {};
     delete s.misses;
-    delete s.exDone; delete s.exCount; delete s.exHints;   // 展示ステージ③: ミッション・ヒントの数え
+    delete s.exCount; delete s.exHints;   // 展示ステージ③: ヒントの数え
     if (!s.mission) s.mission = newMission('annihilate');
+    if (!s.conditions) {   // 条件を持たない前の状態は、お題の名前・ボスの決まり・守るターン数の上書きから読み替えて持たせる
+      var L = legacyOf(s);
+      putConditions(s, L);
+      if (L.overrides) s.overrides = L.overrides; else delete s.overrides;
+      if (L.ex) s.ex = L.ex;
+    }
+    delete s.cond;                                       // 条件の数えと、一度きりの覚え（ミッション達成など）
+    delete s.talk;                                       // 会話は、遊んでいる盤面には持たせない（画面がステージの定義から読む）
+    if (s.condKeep) { s.cond = { n: clone(s.condKeep), done: {} }; delete s.condKeep; }   // やり直しをまたいで残す数え（keepOnRetry）
     var m = s.mission;
-    m.lost = 0;
+    delete m.lost;   // 前の形の「壊れた村の数」（今は数え lostVillages）
     if (m.carrier) {
       var c = findUnit(s, m.carrier);
       m.treasure = c ? [c.x, c.y] : m.treasure;
@@ -3211,11 +3959,13 @@
     return JSON.stringify({
       version: 2, size: s.size, h: s.h || undefined, tiles: s.tiles, enemyActs: s.enemyActs, enemyOnlyMagics: s.enemyOnlyMagics || undefined,
       overrides: s.overrides || undefined, spawn: s.spawn || undefined,
+      template: templateOf(s), conditions: condsOf(s), counters: s.conditions ? (s.counters || undefined) : (Object.keys(countersOf(s)).length ? countersOf(s) : undefined),
       mission: { type: m.type, goal: m.goal || [], exit: m.exit || [], treasure: carrier ? [carrier.x, carrier.y] : (m.treasure || null) },
       units: s.units.map(function (u) {
         if (u.side === 'object') return { side: 'object', kind: u.kind, x: u.x, y: u.y };
         var o = { side: u.side, magic: u.magic, x: u.x, y: u.y, facing: u.facing };
         if (u.npc) o.npc = true;
+        if (u.npc && u.fireAt) o.fireAt = u.fireAt;
         if (u.side === 'enemy') PERSONA_FIELDS.forEach(function (f) { if (u[f] !== undefined) o[f] = u[f]; });
         return o;
       })
@@ -3237,9 +3987,14 @@
       if (d.enemyOnlyMagics.some(function (m) { return !MAGIC_INFO[m]; })) return { ok: false, error: '敵だけの魔法に知らない魔法がある' };
       s.enemyOnlyMagics = d.enemyOnlyMagics.slice();
     }
-    if (d.overrides !== undefined && d.overrides !== null) {
-      if (!validOverrides(d.overrides)) return { ok: false, error: 'このシナリオだけの数値（overrides）に知らない項目か、型の違う値がある' };
-      s.overrides = clone(d.overrides);
+    var ovRest = d.overrides !== undefined && d.overrides !== null ? splitOverrides(d.overrides).rest : undefined;   // 前の形の守るターン数などは、条件へ読み替える
+    if (ovRest) {
+      if (!validOverrides(ovRest)) return { ok: false, error: 'このシナリオだけの数値（overrides）に知らない項目か、型の違う値がある' };
+      s.overrides = clone(ovRest);
+    }
+    if (d.conditions !== undefined) {
+      var bad0 = checkConditions(d.conditions, d.counters);
+      if (bad0) return { ok: false, error: bad0 };
     }
     if (d.spawn !== undefined && d.spawn !== null) {
       var sp = d.spawn;
@@ -3264,13 +4019,18 @@
       if (u.side === 'object' ? !OBJECT_INFO[u.kind] : !MAGIC_INFO[u.magic]) return { ok: false, error: u.side === 'object' ? '知らない置きものがある' : '知らない魔法がある' };
       if (!inBounds(s, u.x, u.y) || unitAt(s, u.x, u.y) || !isPassable(getTile(s, u.x, u.y))) return { ok: false, error: 'ユニットの位置が正しくない' };
       if (u.side === 'object') addObject(s, u.kind, u.x, u.y);
-      else if (u.side === 'ally') { var a = addAlly(s, u.magic, u.x, u.y, DIRS[u.facing] ? u.facing : 'up'); if (u.npc) a.npc = true; }
+      else if (u.side === 'ally') {
+        var a = addAlly(s, u.magic, u.x, u.y, DIRS[u.facing] ? u.facing : 'up');
+        if (u.npc) a.npc = true;
+        if (u.npc && u.fireAt) { if (!validFireAt(u.fireAt)) return { ok: false, error: '構える味方の発動の番が正しくない' }; a.fireAt = u.fireAt; }
+      }
       else {
         var e = addEnemy(s, u.magic, u.x, u.y, DIRS[u.facing] ? u.facing : 'down');
         PERSONA_FIELDS.forEach(function (f) { if (u[f] !== undefined) { if (!PERSONA[f][u[f]]) bad = true; else e[f] = u[f]; } });
       }
       if (bad) return { ok: false, error: '敵の個性が正しくない' };
     }
+    putConditions(s, readConditions({ mission: missionType(s), overrides: d.overrides || undefined, conditions: d.conditions, counters: d.counters, template: d.template }));
     return { ok: true, state: s };
   }
 
@@ -3278,11 +4038,11 @@
   // 初期シナリオ
   //   . 空き  F 森  M 山  R 川  X 炎  s 小さな炎  V 火山  D 泥沼  P 水たまり  H 蜃気楼  I 氷  L 溶岩  W つむじ風  T 竜巻
   // ---------------------------------------------------------------
-  var CH = { '.': 'empty', F: 'forest', M: 'mountain', R: 'river', X: 'fire', s: 'smallfire', V: 'volcano', D: 'mud', P: 'puddle', H: 'mirage', I: 'ice', L: 'lava', W: 'whirlwind', T: 'tornado', B: 'breeze', Q: 'firewhirl', K: 'sakura', p: 'petals', G: 'deadforest', O: 'haunted', h: 'hill', g: 'thicket', b: 'gale', k: 'hillsakura' };
+  var CH = { '.': 'empty', F: 'forest', M: 'mountain', R: 'river', X: 'fire', s: 'smallfire', V: 'volcano', D: 'mud', P: 'puddle', H: 'mirage', I: 'ice', L: 'lava', W: 'whirlwind', T: 'tornado', B: 'breeze', Q: 'firewhirl', K: 'sakura', p: 'petals', G: 'deadforest', O: 'haunted', h: 'hill', g: 'thicket', b: 'gale', k: 'hillsakura', C: 'crumble', A: 'abyss' };
   var PRESETS = [
     {
       id: 'mDefense', name: '【お題】防衛', mission: 'defense',
-      desc: '【お題】防衛。味方 草・土・火、敵2体（A: 的＝村を狙う／B: 人数）。下の段の村2つを、' + B.mission.defense.turns + 'ターン目の終わりまで守る（敵の全滅でも勝ち）。村が1つでも壊れたら負け。村はHP' + B.mission.village.hp + 'で動かない。味方の魔法でも壊れる。',
+      desc: '【お題】防衛。味方 草・土・火、敵2体（A: 的＝村を狙う／B: 人数）。下の段の村2つを、' + DEFAULT_TURNS + 'ターン目の終わりまで守る（敵の全滅でも勝ち）。村が1つでも壊れたら負け。村はHP' + B.mission.village.hp + 'で動かない。味方の魔法でも壊れる。',
       rows: ['.......', '.......', '..F.F..', '..F.F..', '.......', '.......', '.......'],
       allies: [['grass', 2, 6], ['earth', 3, 6], ['fire', 4, 6]],
       enemies: [['fire', 1, 0, { aim: 'target' }], ['fire', 5, 0, { aim: 'count' }]],
@@ -3311,14 +4071,14 @@
       desc: '【敵】味方 草・水・風、敵2体（火・狙い 人数）。敵は動いてから予告（紫）を出し、ターンの最後に発動する。敵Bは森の上で構える。敵Aの火の予告先に風を吹かせておくと、敵Aの火で火の渦が起き、森の上の敵Bに強い炎（20）が入る。森でないマスは弱い炎（5＋火傷）。水で消す手もある。',
       rows: ['......', '......', '..F...', '..F...', '......', '......'],
       allies: [['grass', 0, 5], ['water', 5, 5], ['wind', 3, 5]],
-      enemies: [['fire', 3, 0], ['fire', 2, 1]]
+      enemies: [['fire', 3, 2, {}, 'down'], ['fire', 2, 3, {}, 'down']]   // 敵は前の「1ターン目の頭に動いたあと」の位置に置いた（1ターン目は動かない。オーナー 11/03）
     },
     {
       id: 'trap', name: '【敵】罠に踏み込む',
-      desc: '【敵】味方 草・火・風、敵2体（土）。敵Aは「通れない所だけ避ける」ので炎の列を踏み越えて来る。敵Bは「危ない所も避ける」ので炎の向こうから出られない。踏み込んできた敵Aを、火と風の燃え広がりで迎え撃つ（足元が森でないと弱い炎で、5＋火傷）。炎の列は2回目のターン終了で燃え尽き、敵Bが出てくる。敵Bの土の予告先に立つと倒れる。',
+      desc: '【敵】味方 草・火・風、敵2体（土）。敵Aは「通れない所だけ避ける」ので炎の列を踏み越えて来た所（(1,3)）から始まる。敵Bは「危ない所も避ける」ので炎の向こうから出られない。踏み込んできた敵Aを、火と風の燃え広がりで迎え撃つ（足元が森でないと弱い炎で、5＋火傷）。炎の列は燃え尽きない（オーナー 11/03）ので、敵Bは炎の列がある間は出てこない。敵Bの土の予告先に立つと倒れる。',
       rows: ['......', '......', 'XXXXXX', '......', '.FFFF.', '......'],
       allies: [['grass', 0, 5], ['fire', 2, 5], ['wind', 5, 5]],
-      enemies: [['earth', 1, 1, { avoid: 'wall' }], ['earth', 4, 1, { avoid: 'danger' }]]
+      enemies: [['earth', 1, 3, { avoid: 'wall' }, 'down'], ['earth', 4, 1, { avoid: 'danger' }, 'down']]   // 敵は前の「1ターン目の頭に動いたあと」の位置に置いた（1ターン目は動かない。オーナー 11/03）
     },
     {
       id: 'enemyThunder', name: '【敵】敵だけの雷', enemyOnly: ['thunder'],
@@ -3332,7 +4092,7 @@
       desc: '味方 草・火・風、敵1体（火）。森を並べて敵ごと燃やす練習。',
       rows: ['......', '.....M', '......', '......', '......', '......'],
       allies: [['grass', 1, 5], ['fire', 3, 5], ['wind', 4, 5]],
-      enemies: [['fire', 2, 0]]
+      enemies: [['fire', 2, 2, {}, 'down']]   // 敵は前の「1ターン目の頭に動いたあと」の位置に置いた（1ターン目は動かない。オーナー 11/03）
     },
     {
       id: 'fireEnemy', name: '火の敵',
@@ -3415,6 +4175,8 @@
 
   // ---------------------------------------------------------------
   // チュートリアル（展示用。IMPROVE_tutorial1〜）
+  //   オーナー 11/12: 中身は共有の置き場所に置く（みんなのステージと同じ形。画面が読めたら、この並びをその中身に差し替える。ui.js の applyTutorials）。
+  //   ここに書いてあるのは、最初の中身（一度だけ置く）と、つながらないとき・node のテストで使う控え
   //   シナリオと同じ形。ほかに overrides（このシナリオの中だけの数値）・tutorial（番号）・short（ボタンに出す短い名前）を持つ。
   //   味方の4つ目に { npc: true, facing } で「構える味方」、敵の4つ目に { stand: 'still' } で「動かない」敵、{ stand: 'march' } で「1マスずつ進む」敵。
   //   desc は設計者向けのメモ（チュートリアルでは画面に出さない。盤面と表示だけで伝わるかを確かめるため）
@@ -3426,6 +4188,18 @@
         '正解: 自分が (1,2) へ動き、上を向いて (1,1) に火 → 発動で構える味方の風が火に当たり、右へ3マス燃え広がって森ごと敵が燃える。' +
         '敵（山を盛る魔法: 2マス先を真ん中に十字5マス、一度で山）は毎ターンの終わりに左へ1マス進む。ターン2までは森の中。' +
         'ターン3に森から出ると、真ん中の2マス先に構える味方が来るので予告して撃ち、構える味方は倒れてそのマスも山になり、失敗。',
+      // 会話（まえげき: 目的／あとげき: 起きたことの仕組み。オーナー 11/13）。文もキャラも【仮】。置き場所のチュートリアルが talk を持っていれば、そちらが出る
+      talk: {
+        before: [
+          { who: 'charA', side: 'left', text: '敵が森の中にいる。まっすぐ撃っても届かないね【仮】' },
+          { who: 'charB', side: 'right', text: 'わたしが風を構えておく。そこに火を重ねてみて【仮】' },
+          { who: 'charA', side: 'left', text: '敵のいないマスに撃つ、ってこと？ やってみる【仮】' }
+        ],
+        after: [
+          { who: 'charA', side: 'left', text: '火が風に乗って、森ごと燃え広がった！【仮】' },
+          { who: 'charB', side: 'right', text: '火に風が当たると、風下へ燃え広がる。魔法は重ねると、別のものになるんだ【仮】' }
+        ]
+      },
       rows: ['...FF', '...FF', '.....', '.....', '.....'],
       allies: [['wind', 0, 1, { npc: true, facing: 'right' }], ['fire', 0, 2, { facing: 'right' }]],
       enemies: [['mount', 4, 1, { stand: 'march' }, 'left']],
@@ -3438,6 +4212,18 @@
         '勝てる一例: 山使いがその場で上に撃つ → 頂上 (0,3)、腕 (0,2)(0,4)(1,3) の T 字の山。水使いが (1,4) へ上がり、上を向いて右の腕 (1,3) に水 → ' +
         '頂上と反対の右へ (2,3)〜(5,3) に川が流れ、4行目が端から端までふさがる。ふさぎきったら「クリア」（C キー）で、最後のターンを待たずにクリアにできる。1ターン目に何もしなくても、2ターン目に同じ手で間に合う。3ターン目では遅く、何もしなければ4ターン目の敵の移動で村に届いて負け。' +
         '敵は突進（人は無視して一番近い村へ1ターンに1マス、村の隣で体当たり）。毎ターンの終わりに上の端 (3,0) から1体ずつ増える。ふさがなくても5ターン守れば勝ち。',
+      // 会話（まえげき: 目的／あとげき: 起きたことの仕組み。オーナー 11/13）。文もキャラも【仮】。置き場所のチュートリアルが talk を持っていれば、そちらが出る
+      talk: {
+        before: [
+          { who: 'charA', side: 'left', text: '敵が村へ走ってくる。しかも次々に増える…倒しきれないよ【仮】' },
+          { who: 'charB', side: 'right', text: '倒さなくていい。村への道をふさげば守れる【仮】' },
+          { who: 'charA', side: 'left', text: '山と水で、道をふさぐんだね【仮】' }
+        ],
+        after: [
+          { who: 'charA', side: 'left', text: '山に水を当てたら、川になって流れた！【仮】' },
+          { who: 'charB', side: 'right', text: '水は山の斜面を下って川になる。川は、敵の通れない壁になる【仮】' }
+        ]
+      },
       // 6×6（オーナー 10/17: 敵は1ターンに1マスでいい代わりに毎ターン新しい敵が出る。縦長でなく正方形に）
       rows: ['......', '......', '......', '......', '......', '......'],
       allies: [['mount', 0, 5, { facing: 'up' }], ['water', 1, 5, { facing: 'up' }]],
@@ -3447,7 +4233,7 @@
       // やり直したときに盤面の上に1行だけ出すヒントは texts.js（stages.tut2.hint。ターンの形ごと）
       // 突進は1ターンに1マス、5ターン目の終わりまで守れば勝ち。道をふさぎきったらキーでクリアにできる（オーナー 10/17）
       //   オーナー 10/29: ルールの上書き（水は正面1マス・山の頂上と腕・移動2）は外した。どのシナリオとも同じ値で動く。残すのはステージの中身（敵の動き・勝ち方）だけ
-      overrides: { 'enemy.rushMove': 1, 'mission.defense.turns': 5, 'mission.defense.sealWin': true }
+      overrides: { 'enemy.rushMove': 1, 'mission.defense.turns': 5 }   // 守るターン数は前の形のまま持っている（読むときに、防衛のひな形の条件へ読み替える）
     },
     {
       // 展示ステージ③（.claude/IMPROVE_stage3.md）。①②で覚えた「敵のいないところに撃つ」「魔法同士をつなぐ」を、3人と3段でいちばん大きな形にする締め
@@ -3460,6 +4246,18 @@
         '【仮組み 10/30】一斉発動（つながる）の1ターン目に、山 → 火 → 風 の順に構えると、ボスと取り巻き2体をまとめて一掃できる配置。' +
         '一掃の例: 山使いが (1,3) へ1歩出て右へ（十字の真ん中 (3,3)）→ 火使いが (2,4) から上へ（十字の左の腕に火）→ 風使いが (1,2) から右へ（十字の上の腕に風）。' +
         '山使いが (1,4) から右へ盛る形でも一掃できる。山使いがその場から盛ると、扇がボスまでしか届かず、取り巻きが残る。手は tests/ex3_search.js で数える',
+      // 会話（まえげき: 目的／あとげき: 起きたことの仕組み。オーナー 11/13）。文もキャラも【仮】。置き場所のチュートリアルが talk を持っていれば、そちらが出る
+      talk: {
+        before: [
+          { who: 'charA', side: 'left', text: '大きい…。ふつうの魔法じゃ倒せそうにない【仮】' },
+          { who: 'charB', side: 'right', text: '3人の魔法をつなごう。山、火、風の順だ【仮】' },
+          { who: 'charA', side: 'left', text: '1人でも倒れたらやり直しだって。気をつけて【仮】' }
+        ],
+        after: [
+          { who: 'charA', side: 'left', text: '山が火山になって、風で桜吹雪に！ まとめて吹き飛んだ【仮】' },
+          { who: 'charB', side: 'right', text: '山に火で火山。火山に風で桜吹雪。広げた自然が大きいほど、大きく壊れる【仮】' }
+        ]
+      },
       rows: ['..........', '..........', '..........', '..........', '..........', '..........', '..........'],
       allies: [['mount', 0, 3, { facing: 'right' }], ['fire', 1, 5, { facing: 'right' }], ['wind', 0, 2, { facing: 'right' }]],
       enemies: [
@@ -3470,7 +4268,7 @@
       enemyOnly: ['smash', 'bite'],
       ex: {
         spawn: { magic: 'bite', hp: 1 },                                     // 湧く取り巻き（間隔と上限は stage3.spawnEvery・spawnMax）
-        missions: [{ id: 'volcano', tile: 'volcano', name: '火山を作る' }],   // 最初から出すミッション（表示名は texts.js の stages.ex3.mission）
+        missions: [{ id: 'volcano', tile: 'volcano' }],   // 最初から出すミッション（読むときに条件 tileMission になる。表示名は texts.js の stages.ex3.missions、なければ「火山を作る」）
         fireModes: true      // 魔法の出し方（ターンの終わりにつながる／撃った瞬間に発動）を画面で切り替える（開発モードだけ。展示・作るモードはつながる）。「1段ずつ」はオーナー 10/30 で外した
         // 光るヒント・桜吹雪の前のため・倒したあとの大きな絵・ミッション達成の札と紙吹雪・桜吹雪の舞う花びらは、オーナー 10/17「いらない」で外した
         // 予測を形だけにする shapeOnly は、オーナー 10/29 からどのシナリオでも（balance.js の preview.shapeOnly）
@@ -3507,6 +4305,9 @@
     if (!p) return null;
     var s = buildPreset(p);
     s.tries = (s0.tries || 0) + 1;
+    var defs = countersOf(s), keep = {};
+    Object.keys(defs).forEach(function (k) { if (defs[k].keepOnRetry && s0.cond && s0.cond.n && s0.cond.n[k]) keep[k] = s0.cond.n[k]; });
+    if (Object.keys(keep).length) s.condKeep = keep;
     return withOverrides(s.overrides, function () { return startBattle(s); });
   }
   // やり直したとき（2回目以降の開始時）に盤面の上に出すヒント（1文）。なければ null
@@ -3535,7 +4336,8 @@
   }
   function buildPresetIn(p) {
     var s = blankState(p.rows[0].length, p.enemyActs !== false, p.rows.length);   // 横は1行の文字数、縦は行の数（enemyActs: false で敵は何もしない）
-    if (p.overrides) s.overrides = clone(p.overrides);
+    var L = readConditions(p);   // 条件（勝ち負け・ふさぎ・ミッション）。前の形は、読むときにひな形へ展開する
+    if (L.overrides) s.overrides = L.overrides;
     p.rows.forEach(function (row, y) {
       for (var x = 0; x < row.length; x++) setTile(s, x, y, CH[row[x]]);
     });
@@ -3543,6 +4345,7 @@
       var o = a[3] || {};
       var u = addAlly(s, a[0], a[1], a[2], o.facing || 'up');
       if (o.npc) u.npc = true;
+      if (o.npc && o.fireAt) u.fireAt = o.fireAt;   // 構える味方の発動の番（1から。なければ最後）
     });
     p.enemies.forEach(function (e) {
       var u = addEnemy(s, e[0], e[1], e[2], e[4] || 'down');
@@ -3556,9 +4359,12 @@
     });
     if (p.enemyOnly) s.enemyOnlyMagics = p.enemyOnly.slice();
     if (p.spawn) s.spawn = clone(p.spawn);
-    if (p.ex) s.ex = clone(p.ex);     // 展示ステージ③（ボス・取り巻き・火山の熱・桜吹雪の扇・ミッション・ヒント・画面の見せ方）
+    if (L.ex) s.ex = L.ex;            // 展示ステージ③（取り巻きの湧き・ヒント・画面の見せ方）。ボスの勝ち負けとミッションは条件
     if (p.tutorial) s.stage = p.id;   // やり直し（retryStage）とヒント（stageHint）に使う
+    if (p.quiet) s.quiet = p.quiet.slice();   // 画面に出さない文字（オーナー 11/28。画面だけが使う。ui.js の QUIET）
+    if (p.talk) s.talk = clone(p.talk);   // 会話（まえげき・あとげき）。ルールは使わない。エディットの盤面が持ち歩くだけ（遊び始めるときに外す）
     s.mission = newMission(p.mission || 'annihilate');
+    putConditions(s, L);
     (p.villages || []).forEach(function (c) { addObject(s, 'village', c[0], c[1]); });
     if (p.wagon) addObject(s, 'wagon', p.wagon[0], p.wagon[1]);
     if (p.goal) s.mission.goal = p.goal.map(function (c) { return c.slice(); });
@@ -3567,30 +4373,25 @@
     return s;
   }
 
-  // 画面に常に出す、お題の名前・勝ち方・負け方・残りの数
+  // 画面に常に出す、お題の名前・勝ち方・負け方・ミッション・残りの数。
+  //   勝ち方（win）・負け方（lose）・ミッション（missions: [{ id, text, done }]）は、条件の説明の文（text）から出す。
+  //   残りの数（status）は、ひな形（template）ごとに今までどおり
   function missionInfo(s) {
-    var type = missionType(s), m = s.mission || {};
-    var info = { type: type, name: MISSION_INFO[type].name, win: '', lose: '味方が全員倒れる', status: [] };
-    if (s.ex) {   // 展示ステージ③: ボスを倒せば勝ち（取り巻きは湧き続ける）。味方が1人でも倒れたら頭からやり直し
+    var type = missionType(s), m = s.mission || {}, tpl = templateOf(s), lines = condLines(s);
+    var info = { type: type, template: tpl, name: MISSION_INFO[type].name, win: lines.win.join('／'), lose: lines.lose.join('／'), missions: lines.missions, status: [] };
+    if (tpl === 'boss') {   // ボスを倒せば勝ち（取り巻きは湧き続ける）
       var boss = enemiesOf(s).filter(function (e) { return e.stand === 'boss'; })[0];
-      info.win = 'ボスを倒す';
-      info.lose = '味方が1人でも倒れる（ステージの頭からやり直し）';
       info.status.push(boss ? 'ボス HP ' + boss.hp + '/' + boss.maxHp : 'ボスを倒した');
       info.status.push('取り巻き ' + enemiesOf(s).filter(function (e) { return e.stand === 'float'; }).length + '体');
       return info;
     }
     if (type === 'annihilate') {
-      info.win = '敵を全員倒す';
       info.status.push('敵 残り' + enemiesOf(s).length + '体');
     } else if (type === 'defense') {
-      var T = B.mission.defense.turns;
-      info.win = 'ターン' + T + 'の終わりまで村を守る（' + (B.mission.defense.sealWin ? '村への道をふさいだら、その場でクリアにできる。' : '') + '敵の全滅でも勝ち）';
-      info.lose = '村が' + B.mission.defense.loseAt + 'つ壊れる／味方が全員倒れる';
+      var T = templateParams(s).turns;
       // 「ターン4/5」の形だけ（決着の前とあとで長さを変えない。村の行は出さない。村の HP は村のマスを押すと出る。IMPROVE_controls 3-1）
       info.status.push('ターン' + Math.min(s.turn, T) + '/' + T);
     } else if (type === 'escort') {
-      info.win = 'トロッコがゴールに入る';
-      info.lose = 'トロッコが壊れる／味方が全員倒れる';
       var w = objectsOf(s, 'wagon')[0];
       if (w) {
         var r = wagonRoute(s);
@@ -3600,7 +4401,6 @@
       } else info.status.push('トロッコがない');
       info.status.push('敵 残り' + enemiesOf(s).length + '体');
     } else if (type === 'retrieve') {
-      info.win = '宝を持って帰り口で移動を終える';
       var c = carrierOf(s);
       if (c) {
         var best = null;
@@ -3630,7 +4430,7 @@
     BALANCE: B,
     TILE_INFO: TILE_INFO, TILES: TILES, MAGIC_INFO: MAGIC_INFO, MAGICS: MAGICS, CH: CH,   // CH: シナリオの rows の1文字 → 地形（エディットのステージの書き出し stages_io.js が使う）
     DIRS: DIRS, DIR_ORDER: DIR_ORDER, PRESETS: PRESETS,
-    hidden: hidden, PERSONA: PERSONA, canEnter: canEnter, enemyOnlyMagics: enemyOnlyMagics, allyMagics: allyMagics,
+    hidden: hidden, PERSONA: PERSONA, wakeRange: wakeRange, wakeCells: wakeCells, awake: awake, canEnter: canEnter, enemyOnlyMagics: enemyOnlyMagics, allyMagics: allyMagics,
     clone: clone, inBounds: inBounds, getTile: getTile, setTile: setTile, isPassable: isPassable,
     unitAt: unitAt, findUnit: findUnit, alliesOf: alliesOf, enemiesOf: enemiesOf,
     unitLabel: unitLabel, tileName: tileName, magicName: magicName,
@@ -3650,15 +4450,23 @@
     editPlaceObject: editPlaceObject, editSetMission: editSetMission, editToggleCell: editToggleCell, editPlaceTreasure: editPlaceTreasure,
     // チュートリアル（構える味方・動かない敵・このシナリオだけの数値）
     TUTORIALS: TUTORIALS, findPreset: findPreset, isNpc: isNpc, controllableOf: controllableOf,
-    npcHintCells: withStage(npcHintCells), editSetNpc: editSetNpc, validOverrides: validOverrides,
+    npcHintCells: withStage(npcHintCells), editSetNpc: editSetNpc, editSetFireAt: editSetFireAt, validFireAt: validFireAt, validOverrides: validOverrides,
     slopeMap: withStage(slopeMap), mountainSlopes: withStage(mountainSlopes),   // 山の斜面（10/29 からどの山にも）
     // チュートリアル②（横長・縦長の盤面・突進の敵・山の頂上と腕・やり直しとヒント）
     rowsOf: rowsOf, rushRoute: withStage(rushRoute), retryStage: retryStage, stageHint: stageHint,
-    sealReady: withStage(sealReady), claimSeal: withStage(claimSeal),   // ステージ②: ふさぎきったらキーでクリア
+    sealReady: withStage(sealReady), claimSeal: withStage(claimSeal),   // クリアできるようにする条件（canClear）が成り立っていたら、キーでクリア
+    // 条件（勝ち負け・ふさぎ・ミッションを、ステージのデータに書く）
+    WHENS: WHENS, TEMPLATE_INFO: TEMPLATE_INFO, TEMPLATES: TEMPLATES, DEFAULT_TURNS: DEFAULT_TURNS, WALKS: WALKS,
+    expandTemplate: expandTemplate, setTemplate: function (s0, name, params, missions) { return setTemplate(clone(s0), name, params, missions); },
+    templateOf: templateOf, templateParams: templateParams, conditionsOf: function (s) { return clone(condsOf(s)); }, countersOf: function (s) { return clone(countersOf(s)); },
+    checkConditions: checkConditions, readConditions: readConditions, splitOverrides: splitOverrides, tileMission: tileMission,
+    evalCond: withStage(function (s, c, ev) { return evalCond(s, c, ev || []); }), clearReady: withStage(clearReady),
     withOverrides: function (s, fn) { return withOverrides(s && s.overrides, fn); },
     // 【一斉】ターンの形（構えて、ターンの終わりに一斉に発動）
     simulOn: simulOn, stanceList: stanceList, stanceOrder: stanceOrder, reorderStance: withStage(reorderStance),
-    fireAllStances: withStage(fireAllStances), restancing: restancing, texts: texts
+    fireAllStances: withStage(fireAllStances), restancing: restancing, texts: texts,
+    // 時間で変わるものを、種類ごと・マスごとに進める（外のページ adventure.html。ターン終了は同じ部品をまとめて呼ぶ）
+    TIME_PARTS: TIME_PARTS, TIME_UNIT_PARTS: TIME_UNIT_PARTS, timeTargets: withStage(timeTargets), timeStep: withStage(timeStep)
   };
 
   if (typeof module !== 'undefined' && module.exports) {
