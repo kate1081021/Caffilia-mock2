@@ -1467,6 +1467,7 @@
     var st = app.state;
     el.turnLabel.textContent = 'ターン ' + st.turn;
     var test = testing();
+    if (ADV_IN) document.documentElement.classList.toggle('adv-won', st.result === 'win' && !app.busy);   // 外から突入: 勝ったら魔法使いが跳ねる
     var mode = app.editMode ? 'エディット中' : app.busy ? '処理中…' : st.result === 'win' ? '勝利' : st.result === 'lose' ? '敗北' : test ? 'テストプレイ中' : 'プレイ中';
     el.modeLabel.textContent = mode;
     el.modeLabel.className = 'pill mode' + (app.editMode ? ' edit' : app.busy ? ' busy' : test ? ' test' : '');
@@ -2244,7 +2245,7 @@
     el.roster.innerHTML = al.length || npcs.length
       ? al.map(function (a) { return icon(a, (a.id === app.sel ? ' selected' : '') + (a.acted && !(simul() && a.stance) ? ' acted' : '')); }).join('') +   // 【一斉】薄いのは待機の味方だけ
         npcs.map(function (a) { return icon(a, ' npc'); }).join('')
-      : '<p class="muted">味方がいません（エディットで置けます）</p>';
+      : '<p class="muted">' + (ADV_IN ? '倒れてしまった' : '味方がいません（エディットで置けます）') + '</p>';
 
     renderOrderPanel(fa);
 
@@ -2273,7 +2274,7 @@
         (plans[e.id] ? '<span class="plan">' + esc(planText(plans[e.id], st)) + '</span>' : '') + '</div>';
     }).join('');
     html += '<p class="note' + (st.enemyActs ? ' x-more' : '') + '">' + (st.enemyActs ? '敵は行動する' : '確認用: 敵は動かない') + '設定（エディットで切り替え）</p>';   // いつもと違う（何もしない）ときだけ出したまま
-    el.enemyList.innerHTML = en.length ? html : '<p class="muted">敵がいません（エディットで置けます）</p>';
+    el.enemyList.innerHTML = en.length ? html : '<p class="muted">' + (ADV_IN ? 'もういない' : '敵がいません（エディットで置けます）') + '</p>';
 
     renderActPanel();
   }
@@ -2283,7 +2284,8 @@
     if (!el.orderPanel) return;
     var st = app.state;
     // 展示モードでも出す（オーナー 11/03。前は展示では出さず、順番は「魔法」を押した順だった 10/31）
-    if (!simul() || app.editMode) { el.orderPanel.hidden = true; el.orderPanel.innerHTML = ''; return; }
+    //   外から突入したステージで味方が1人なら、並べる順番がないので出さない（12/26）
+    if (!simul() || app.editMode || (ADV_IN && R.alliesOf(st).length <= 1)) { el.orderPanel.hidden = true; el.orderPanel.innerHTML = ''; return; }
     // 予告（fa）の並び ＝ 盤面の番号と同じ。選んでいる味方の、まだ確定していない構えも入る
     var list = (fa ? fa.allies : []).map(function (p) { return { p: p, a: R.findUnit(st, p.id) }; }).filter(function (x) { return x.a; });
     var mine = R.stanceList(st).filter(function (a) { return !a.npc; }).map(function (a) { return a.id; });
