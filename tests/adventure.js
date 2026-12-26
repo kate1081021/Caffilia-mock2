@@ -9,6 +9,8 @@ var R = require('../game/rules.js');
 var B = R.BALANCE;
 var AS = require('../adventure/settings.js');
 var AM = require('../adventure/map.js');
+var AST = require('../adventure/stages.js');
+var SIO = require('../game/stages_io.js');
 var AW = require('../adventure/world.js');
 var KAZAN = AM.find('kazan');   // 火山地帯（一覧の最初は「風で押す」）
 
@@ -336,7 +338,7 @@ var OSHI = AM.find('oshi');
 function oshi() { var S = S0(); return { S: S, W: AW.build(S, OSHI) }; }
 // その場所から撃つ（次に撃てるまで待ってから）
 function blowAt(G, x, y, dir) { place(G.W, x, y, dir); run(G.W, G.S, G.S.player.shotSec + 0.05, {}); ok(AW.shoot(G.W, G.S), '撃てる ' + x + ',' + y); }
-function rockOf(W) { return W.s.units.filter(function (u) { return u.kind === 'rock'; })[0] || null; }
+function rockOf(W) { return W.s.units.filter(function (u) { return u.kind === 'rock' && u.y > 7; })[0] || null; }   // 通路の岩（硬い敵の先の岩は、仕掛けのふさぎ）
 function foe(W, role) { return R.enemiesOf(W.s).filter(function (e) { return e.adv && e.adv.role === role; })[0] || null; }
 test('一覧の最初は「風で押す」（火山地帯より前）', function () {
   eq(AM.MAPS[0].id, 'oshi'); ok(AM.MAPS.indexOf(KAZAN) > 0);
@@ -422,6 +424,93 @@ test('味方が落ちたら、この区間の最初から', function () {
   ok(r.events.some(function (ev) { return ev.type === 'push' && ev.combo === 'fall'; }), '落ちた');
   AW.take(G.W, r, 'shot');   // 撃ったあとと同じ受け取り方
   var me = AW.lead(G.W); eq([me.x, me.y], G.W.start, '最初の場所'); eq(G.W.falls, 1);
+});
+
+console.log('\n■ 仕掛け（発見 → ステージに突入）');
+// 仕掛けのふさぎを、外で撃って開ける
+function openOshi() { var G = oshi(); place(G.W, 10, 5, 'left'); run(G.W, G.S, 0.05, { shoot: true }); return G; }
+function openKazan() { var S = S0(), W = AW.build(S, KAZAN); place(W, 32, 2, 'right'); run(W, S, 0.05, { shoot: true }); return { S: S, W: W }; }
+test('仕掛けの書き方: 地図に文字があり、ふさぎは岩か枯れ草、行き先は作れるステージ', function () {
+  AM.MAPS.forEach(function (m) {
+    Object.keys(m.spots || {}).forEach(function (ch) {
+      var p = m.spots[ch];
+      eq(m.rows.join('').split(ch).length, 2, m.id + ' の ' + ch + ' は1つだけ');
+      ok(p.cover === 'rock' || p.cover === 'grass', p.cover);
+      if (/^adv:/.test(p.stage)) { var st = AST.find(p.stage); ok(st, p.stage); var b = SIO.build(R, st.def); ok(b.ok, b.error); }
+      else ok(/^(tut|all):./.test(p.stage), p.stage);
+    });
+    var used = (m.rows.join('').match(/[xyz]/g) || []);
+    used.forEach(function (ch) { ok((m.spots || {})[ch], m.id + ' の ' + ch + ' に中身がある'); });
+  });
+  eq(AST.find('adv:nai'), null); eq(AST.find('adv:constructor'), null); eq(AST.find('tut:tut1'), null);
+});
+test('岩: 押してどかすと穴が開き、突入。その間、外は止まる', function () {
+  var G = oshi();
+  run(G.W, G.S, 1, {}); eq(G.W.encounter, null, '何もしなければ開かない');
+  G = openOshi();
+  eq([G.W.encounter.ch, G.W.encounter.stage, G.W.encounter.first], ['x', 'adv:hashi', true]);
+  var t = G.W.t; run(G.W, G.S, 1, { dir: 'right' }); eq(G.W.t, t, '止まっている');
+  // 下から上へ押して、岩が奈落へ落ちても開く（どう動かしたかは問わない）
+  G = oshi(); R.enemiesOf(G.W.s).filter(function (e) { return e.adv.role === 'hard'; }).forEach(function (e) { e.x = 8; });
+  place(G.W, 9, 6, 'up'); run(G.W, G.S, 0.05, { shoot: true }); ok(G.W.encounter);
+});
+test('枯れ草: 風だけでは開かない。炎に風を当てて、燃え広がりが届くと開く', function () {
+  var S = S0(), W = AW.build(S, KAZAN);
+  place(W, 35, 2, 'right'); run(W, S, 0.05, { shoot: true }); eq(W.encounter, null, '風だけ');
+  eq(R.getTile(W.s, 36, 2), 'thicket');
+  var G = openKazan(); eq(G.W.encounter.stage, 'adv:narabi');
+});
+test('仕掛けが燃えても、火は山に届かない（火山が増えない）', function () {
+  var G = openKazan(); AW.settle(G.W, G.S, 'leave');
+  var before = G.W.s.tiles.filter(function (t) { return t === 'volcano'; }).length;
+  run(G.W, G.S, 8, {});
+  eq(G.W.s.tiles.filter(function (t) { return t === 'volcano'; }).length, before);
+  eq(R.getTile(G.W.s, 36, 2), 'empty', '燃えた草は残らない');
+});
+test('クリア: 穴は静まり、仲間が元気になって、そこが立ち直る場所。もう突入しない', function () {
+  var G = openOshi(); AW.lead(G.W).hp = 2;
+  AW.settle(G.W, G.S, 'clear');
+  eq(G.W.encounter, null); eq(AW.lead(G.W).hp, G.S.player.hp); eq(G.W.checkpoint, [9, 5]);
+  eq(AW.found(G.W, ['oshi', 'kazan']), { n: 1, all: 2 });
+  run(G.W, G.S, 1, { shoot: true, dir: 'left' }); eq(G.W.encounter, null);
+  eq([AW.lead(G.W).x, AW.lead(G.W).y], [9, 5], '上を歩ける');
+});
+test('やめて戻る: 穴は開いたまま。撃っても、歩いて入っても、もう一度突入', function () {
+  var G = openOshi(); AW.settle(G.W, G.S, 'leave');
+  eq(G.W.cleared, {}); ok(AW.holeAt(G.W, 9, 5));
+  run(G.W, G.S, 1, {}); eq(G.W.encounter, null, '勝手には始まらない');
+  run(G.W, G.S, 0.05, { shoot: true }); eq([G.W.encounter.ch, G.W.encounter.first], ['x', false]);
+  AW.settle(G.W, G.S, 'leave');
+  run(G.W, G.S, 0.3, { dir: 'left' }); ok(G.W.encounter); eq(AW.lead(G.W).x, 10, '穴の上には乗らない');
+});
+test('控えて戻しても・地図を出入りしても、開いた穴とクリアは続く', function () {
+  var G = openOshi(); AW.settle(G.W, G.S, 'leave');
+  var W = AW.load(G.S, JSON.parse(JSON.stringify(AW.save(G.W))));
+  ok(AW.holeAt(W, 9, 5)); run(W, G.S, 0.1, {}); eq(W.encounter, null);
+  AW.settle(openOshi().W, G.S, 'clear');
+  G = openOshi(); AW.settle(G.W, G.S, 'clear');
+  W = AW.travel(G.W, G.S, { map: 'oshi' });
+  eq(R.unitAt(W.s, 9, 5), null, '岩はもうない'); run(W, G.S, 0.1, {}); eq(W.encounter, null);
+});
+// クリアの手順を、画面と同じ「一斉」で打つ
+function playStage(st, plan) {
+  var keep = B.turnMode; B.turnMode = 'simul';
+  try {
+    var s = R.startBattle(SIO.build(R, st.def).state).state;
+    plan.forEach(function (a) {
+      if (s.result) return;
+      var r = R.act(s, R.controllableOf(s)[0].id, { to: a[0].split(',').map(Number), dir: a[1] }); ok(r.ok, r.error);
+      s = R.endTurn(r.state).state;
+    });
+    return s;
+  } finally { B.turnMode = keep; }
+}
+test('ステージは、外で覚えたことでクリアできる', function () {
+  Object.keys(AST.LIST).forEach(function (id) { eq(playStage(AST.LIST[id], AST.LIST[id].play).result, 'win', id); });
+});
+test('穴の上の橋: 進んでくる敵を正面から押しているだけでは、落ちない', function () {
+  var s = playStage(AST.LIST.hashi, [['3,4', 'up'], ['3,4', 'up'], ['3,4', 'up'], ['3,4', 'up'], ['3,4', 'up']]);
+  ok(s.result !== 'win'); eq(R.enemiesOf(s).length, 2);
 });
 
 console.log('\n■ 外の設定');

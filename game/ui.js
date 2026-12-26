@@ -51,7 +51,17 @@
       return EXHIBIT && st ? { stage: st, back: back } : null;
     } catch (e) { return null; }
   })();
-  function advReturn(result) { window.location.href = ADV.back + '?result=' + result; }
+  // 外の仕掛けから突入したとき（オーナー 12/26）: 外のページの中の窓（iframe）で開く（&embed=1）。ページは移らず、始まり・終わりを外へ知らせる
+  //   仕掛けのステージ（adv:<id>。adventure/stages.js）は、外と同じ姿・同じ色で出す（html.adv-in。style.css）
+  var ADV_IN = ADV && window.ADV_STAGES ? window.ADV_STAGES.find(ADV.stage) : null;
+  var ADV_EMBED = !!ADV && window.parent !== window && /[?&]embed=1\b/.test(window.location.search || '');
+  if (ADV_IN) document.documentElement.classList.add('adv-in');
+  // file:// では送り先の origin を書けないので '*'（中身は「始まった・クリア・やめた」だけ。受け手は、自分の窓から来たものだけを聞く）
+  function advTell(what) { window.parent.postMessage({ caffilia: 'adventure', what: what }, '*'); }
+  function advReturn(result) {
+    if (ADV_EMBED) { if (!advReturn.done) { advReturn.done = true; advTell(result); } return; }
+    window.location.href = ADV.back + '?result=' + result;
+  }
 
   // 展示ステージ③（s.ex）: 画面の見せ方（ミッション）
   function exOf(st) { st = st || app.state; return (st && st.ex) || null; }
@@ -1582,8 +1592,9 @@
     var st = probeUrl(src);
     return st === 'ok' ? src : st === 'wait' ? null : undefined;
   }
-  function unitImg(u) {
+  function unitImg(u, facing) {
     if (viewNow() !== 'depth') return null;
+    if (ADV_IN && window.ADV_LOOK) { var al = window.ADV_LOOK.url(u, ADV_IN.look, facing); if (al) return al; }   // 外から突入: 外で見た姿のまま
     var ci = castImg(u);
     if (ci !== undefined) return ci;
     var names = imgNames(u);
@@ -1646,7 +1657,7 @@
     if (u.exBoss) cls.push('boss');
     if (u.side === 'enemy' && u.stand === 'boss') name = 'ボス';            // 展示ステージ③
     if (u.side === 'enemy' && u.stand === 'float') name = '取り巻き<small>' + esc(u.letter) + '</small>';
-    var img = unitImg(u);
+    var img = unitImg(u, facing);
     if (img) cls.push('has-img');
     var h = '<div class="' + cls.join(' ') + '" data-id="' + u.id + '" style="--rot:' + DIR_ROT[facing] + 'deg' + (u.size > 1 ? ';--sz:' + u.size : '') + '">' +
       '<span class="u-shadow"></span>' + (u.npc ? '<span class="u-nomove" title="構える味方は動かせない"></span>' : '') + (img ? '<img class="u-img" src="' + img + '" alt="">' : '') +
@@ -3196,6 +3207,7 @@
   // 並びの1つが、今あるステージか（みんなのステージが読めないときは見つからない）
   function refOk(ref) {
     if (refKind(ref) === 'tut') return isTutId(refId(ref));
+    if (refKind(ref) === 'adv') { var as = window.ADV_STAGES && window.ADV_STAGES.find(ref); return !!(as && SIO.build(R, as.def).ok); }
     var rec = refKind(ref) === 'all' ? app.shared.stages[refId(ref)] : null;
     return !!(rec && SIO.build(R, rec.def).ok);
   }
@@ -3203,6 +3215,13 @@
   function inLineup(ref) { var v = lineupGet(); return v.start.indexOf(ref) >= 0 || v.pick.indexOf(ref) >= 0; }
   // 並びの1つを読む。みんなのステージは、チュートリアルと同じ道で読む（R.PRESETS に足して loadScenario）
   function loadRef(ref) {
+    if (refKind(ref) === 'adv') {   // 外の仕掛けのステージ（adventure/stages.js）。みんなのステージと同じ道で読む
+      var as = window.ADV_STAGES.find(ref), def = SIO.clone(as.def);
+      def.id = ref; def.custom = true; def.tutorial = true;
+      registerStage(def, fillTexts(as.texts, def.name));
+      loadScenario(ref);
+      return;
+    }
     loadScenario(refKind(ref) === 'tut' ? refId(ref) : registerShared(refId(ref)));
   }
 
@@ -4915,6 +4934,8 @@
       return;
     }
     var k = e.key;
+    // 外から突入したステージ: 外と同じキーのまま続けられるように、Space も魔法（Enter と同じ）
+    if (ADV_IN && k === ' ') k = 'Enter';
     if (app.busy) {
       if (k !== 'Shift') { e.preventDefault(); skipPlayback(); }
       return;
@@ -4937,7 +4958,13 @@
       if (a && canControl()) select(a.id);
       return;
     }
-    if (KEY_DIR[k]) { e.preventDefault(); setDir(KEY_DIR[k]); return; }
+    if (KEY_DIR[k]) {
+      e.preventDefault();
+      // 外から突入したステージ: 動かせる味方が1人なら、向きのキーだけでその人を選ぶ
+      if (ADV_IN && !selUnit() && canControl()) { var only = R.controllableOf(app.state); if (only.length === 1) select(only[0].id); }
+      setDir(KEY_DIR[k]);
+      return;
+    }
     if (k === 'Enter') { e.preventDefault(); if (!advance()) doAct(true); return; }
     if (k === 'Escape') {
       var u = selUnit();
@@ -4985,9 +5012,11 @@
     showHome(true, 'title');
     render();
     // 外から来た: 共有の置き場所を読んでから（チュートリアルとみんなのステージの中身が決まってから）、そのステージを開く
-    if (ADV) fetchShared().then(function () {
+    //   仕掛けのステージ（adv:）は手元にあるので、置き場所の答えを長くは待たない（色と名前の設定が間に合えば、それも当たる）
+    if (ADV) (ADV_IN ? Promise.race([fetchShared(), new Promise(function (go) { setTimeout(go, 700); })]) : fetchShared()).then(function () {
       if (refOk(ADV.stage)) exhibitPlay('adventure', [ADV.stage], 0);
-      else { window.alert('このステージが見つかりません: ' + ADV.stage + '\n外へ戻ります。'); advReturn('leave'); }
+      else { if (ADV_EMBED) advTell('ready'); window.alert('このステージが見つかりません: ' + ADV.stage + '\n外へ戻ります。'); advReturn('leave'); return; }
+      if (ADV_EMBED) setTimeout(function () { advTell('ready'); }, 120);   // 盤面が描けてから、外が幕を開ける。requestAnimationFrame は、見えていない窓では来ないことがある（file://）ので使わない
     });
   } else {
     migrateOldStages();   // 段0: 前の作りかけ・前の保存を、自分のステージに一度だけ移す
@@ -4997,5 +5026,10 @@
     showHome(true);
     render();
   }
-  if (!(function () { try { return window.localStorage.getItem(HOWTO_KEY); } catch (e) { return null; } })()) setHowto(true);
+  if (!(function () { try { return window.localStorage.getItem(HOWTO_KEY); } catch (e) { return null; } })()) {
+    if (ADV_EMBED) window.addEventListener('message', function (e) {   // 外から突入: 幕が開いて、盤面を見せてから
+      if (e.source === window.parent && e.data && e.data.caffilia === 'adventure' && e.data.what === 'opened') setTimeout(function () { setHowto(true); }, 900);
+    });
+    else setHowto(true);
+  }
 })();
