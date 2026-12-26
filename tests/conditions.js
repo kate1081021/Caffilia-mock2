@@ -40,7 +40,8 @@ var IDS = {
   defense: ['npcDown', 'allDown', 'villageLost', 'hold', 'seal', 'killAll'],
   escort: ['npcDown', 'allDown', 'wagonLost', 'wagonGoal'],
   retrieve: ['npcDown', 'allDown', 'bringBack'],
-  boss: ['anyDown', 'bossDown']
+  boss: ['anyDown', 'bossDown'],
+  reach: ['npcDown', 'allDown', 'reachGoal']   // ゴールへ行く（オーナー 11/28「ゴールへは、敵を倒さなくてもいい」）
 };
 test('ひな形の中身（条件の名前と並び順）。どれも条件の形として正しい', function () {
   R.TEMPLATES.forEach(function (t) {

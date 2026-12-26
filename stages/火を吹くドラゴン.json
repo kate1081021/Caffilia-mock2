@@ -1,0 +1,200 @@
+{
+ "format": "cafilia-stages",
+ "version": 1,
+ "name": "火を吹くドラゴン",
+ "stages": [
+  {
+   "format": "cafilia-stage",
+   "version": 1,
+   "name": "火を吹くドラゴン",
+   "savedAt": "",
+   "def": {
+    "name": "火を吹くドラゴン",
+    "rows": [
+     ".........",
+     ".........",
+     ".........",
+     ".........",
+     ".........",
+     ".........",
+     ".........",
+     ".........",
+     ".........",
+     ".........",
+     ".........",
+     ".........",
+     ".........",
+     ".........",
+     ".........",
+     ".........",
+     ".........",
+     ".........",
+     ".........",
+     "........."
+    ],
+    "allies": [
+     [
+      "wind",
+      4,
+      19,
+      {
+       "facing": "up"
+      }
+     ]
+    ],
+    "enemies": [
+     [
+      "fire",
+      4,
+      9,
+      {
+       "aim": "near",
+       "wake": "r3",
+       "pace": "one",
+       "hp": 20
+      },
+      "down"
+     ]
+    ],
+    "goal": [
+     [
+      0,
+      0
+     ],
+     [
+      1,
+      0
+     ],
+     [
+      2,
+      0
+     ],
+     [
+      3,
+      0
+     ],
+     [
+      4,
+      0
+     ],
+     [
+      5,
+      0
+     ],
+     [
+      6,
+      0
+     ],
+     [
+      7,
+      0
+     ],
+     [
+      8,
+      0
+     ]
+    ],
+    "template": "reach",
+    "conditions": [
+     {
+      "id": "npcDown",
+      "when": [
+       "afterDamage"
+      ],
+      "if": {
+       "see": "died",
+       "where": {
+        "side": "ally",
+        "npc": true
+       }
+      },
+      "then": "lose",
+      "text": "構える味方が倒れる",
+      "done": "構える味方が倒れた…（失敗）",
+      "showIf": {
+       "see": "units",
+       "where": {
+        "side": "ally",
+        "npc": true
+       },
+       "min": 1
+      }
+     },
+     {
+      "id": "allDown",
+      "when": [
+       "afterDamage"
+      ],
+      "if": {
+       "all": [
+        {
+         "see": "died",
+         "where": {
+          "side": "ally"
+         }
+        },
+        {
+         "see": "units",
+         "where": {
+          "side": "ally",
+          "npc": false
+         },
+         "eq": 0
+        }
+       ]
+      },
+      "then": "lose",
+      "text": "味方が全員倒れる",
+      "done": "味方が全員倒れた…（敗北）"
+     },
+     {
+      "id": "reachGoal",
+      "when": [
+       "allyMoved",
+       "afterDamage"
+      ],
+      "if": {
+       "see": "unitIn",
+       "where": {
+        "side": "ally",
+        "npc": false
+       },
+       "cells": "goal"
+      },
+      "then": "win",
+      "text": "ゴールに着く",
+      "done": "ゴールに着いた！（勝利）"
+     }
+    ],
+    "quiet": [
+     "howto",
+     "goal",
+     "cellInfo",
+     "retryHint",
+     "tileLabel",
+     "unitText",
+     "marks",
+     "stanceTag",
+     "finisher",
+     "side",
+     "symbols"
+    ]
+   },
+   "texts": {
+    "name": "火を吹くドラゴン",
+    "goal": "",
+    "hint": {
+     "simul": "",
+     "single": ""
+    },
+    "win": "",
+    "lose": "",
+    "scenes": {
+     "start": [],
+     "win": [],
+     "lose": []
+    }
+   }
+  }
+ ]
+}

@@ -106,6 +106,7 @@
 
 - ゲーム本体（`index.html` と `game/`）は、素の HTML / CSS / JavaScript だけ。外部ライブラリ・ビルド・`npm install` なし。ES Modules は使わず、普通の `<script src>` で読む。
 - `index.html` をダブルクリック（file://）でも、公開した URL でも、同じように遊べる。
+- 外（アドベンチャー）は別のページ `adventure.html` と `adventure/`。決まりはゲーム本体と同じ（素の JS・`<script src>`・file:// で遊べる）。世界のルールは `game/rules.js` と `game/balance.js` をそのまま使い、外の設定（`adventure/settings.js`）は区画の設定と分ける。6章のターン制とプレビューは外には当てはまらない（外の約束は `.claude/IMPROVE_アドベンチャー.md`）。説明は `docs/外（アドベンチャー）.md`。
 - ルールは `game/rules.js` の純粋な関数（状態 → 新しい状態＋出来事）。画面は `game/ui.js`、数値は `game/balance.js`、画面の文は `game/texts.js`。
 - 勝ち・負け・「クリアする」・ミッションの条件は、コードではなくステージのデータ（`conditions`）に書く。`rules.js` が持つのは、盤面に問いかける部品と、条件を読むしくみ、条件の組のひな形だけ。書き方は `docs/条件の書き方.md`。新しい勝ち方は、まず今の部品の組み合わせで書けるかを見る。部品が足りないときだけ、部品を足す。
 - ステージの前後の会話（まえげき・あとげき）は、ステージのデータ（`talk`）に書く。画面は `game/talk.js`。キャラ（名前・色・会話の絵・戦闘の絵・魔法 → キャラ）は開発モードの「キャラ」で登録し、共有の置き場所に置く（形は `game/chars.js`）。書き方は `docs/会話の書き方.md`。
@@ -115,8 +116,8 @@
 
 ### 公開（Cloudflare）
 
-- 公開先: https://caffilia-jkwzvlbc7.kate108superstar.workers.dev/ （最新版は `/latest/`）
-- `node tools/publish.js` が、index.html の読むファイルと `game/img/` の画像、`game/fonts/` のフォント、共有の置き場所のプログラムを `publish/` に写して push する。Cloudflare が2〜3分で公開する。`publish/` はこのリポジトリとは別の private な git リポジトリで、このリポジトリには入れない。
+- 公開先: https://caffilia-jkwzvlbc7.kate108superstar.workers.dev/ （最新版は `/latest/`。外は `/latest/adventure.html`）
+- `node tools/publish.js` が、index.html と外（adventure.html）の読むファイルと `game/img/` の画像、`game/fonts/` のフォント、共有の置き場所のプログラムを `publish/` に写して push する。Cloudflare が2〜3分で公開する。`publish/` はこのリポジトリとは別の private な git リポジトリで、このリポジトリには入れない。
 - 公開はオーナーが頼んだときだけ（外に出る操作）。手順はスキル `cloudflare-publish`（「クラウドフレアにあげて」）。
 - `publish/` はオーナーのパソコンにだけある。クラウドのセッションからは公開できないので、オーナーのパソコンのセッションに頼む。
 - 共有のしくみ（`tools/stage_worker.mjs`・画面の共有の部分）を変えたら、公開したあと公開先でも確かめる。
@@ -127,7 +128,7 @@
 - 小さな変更（数値・形・見た目・1つのシナジー追加）はバイブコーディング。会話で直す → テストを通す → 画面で動いている所を見せる → `docs/` の枝を今の姿に直す → コミット。
 - 大きな作り直しは、仕様書（`.claude/IMPROVE_名前.md`）を書いてオーナーと決めてから、まとめて作る。終わった仕様書は `archive/仕様と調査/` へ移す。
 - シナジーは、8章「案の出し方」に沿って1つずつ出し、作って確かめる。
-- テスト: すべての .js に `node --check`（`for f in game/*.js tests/*.js tools/*.js; do node --check "$f"; done`）。ルールを変えたら `node tests/run.js`・`tests/scenarios.js`・`tests/simul.js`・`tests/ex3.js`・`tests/stages.js`・`tests/stage_api.js`・`tests/settings.js`・`tests/plays.js`・`tests/conditions.js`・`tests/talk.js`・`tests/golden.js` をすべて通す。
+- テスト: すべての .js に `node --check`（`for f in game/*.js tests/*.js tools/*.js; do node --check "$f"; done`）。ルールを変えたら `node tests/run.js`・`tests/scenarios.js`・`tests/simul.js`・`tests/ex3.js`・`tests/stages.js`・`tests/stage_api.js`・`tests/settings.js`・`tests/plays.js`・`tests/conditions.js`・`tests/talk.js`・`tests/golden.js`・`tests/adventure.js` をすべて通す。
   - ルールを変えたら、同じ変更の中でテストの期待も直す。直す前に、今の動きが法則どおりかを確かめる。テストを消したり、落ちたまま置いたりしない。
   - node のテストは「1人ずつ」（`balance.js` の `turnMode: 'single'`）で動く。画面はいつも「一斉」。結果が同じことは確かめてある。
 - 画面の確認は `node tests/serve.js`（http://localhost:8765。開発モードは `#dev`）で開く。パソコンのセッションは内蔵ブラウザ、クラウドのセッションは入っているブラウザ（Playwright）で撮って、オーナーに見せる。

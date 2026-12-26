@@ -276,15 +276,22 @@ test('山の手前で止まる（山の陰には届かない）', function () {
   eq(pos(r.state, front.id), [2, 3], '山があるので押せない');
   eq(hp(r.state, behind.id), B.enemy.hp, '山の陰');
 });
-test('通り道の敵を押す（遠い方から処理するので、並んでいても両方押せる）', function () {
+test('風は最初に当たった敵で止まる。並んでいたら、手前の1体だけに当たり、後ろがふさがっているので動かない（オーナー 12/04）', function () {
   var s = empty(6);
   var a = R.addAlly(s, 'wind', 2, 5);
   var near = R.addEnemy(s, 'fire', 2, 4);
   var farE = R.addEnemy(s, 'fire', 2, 3);
   var r = fire(s, a, 'up');
-  eq(pos(r.state, farE.id), [2, 2]);
-  eq(pos(r.state, near.id), [2, 3]);
-  eq([hp(r.state, near.id), hp(r.state, farE.id)], [B.enemy.hp - B.ally.power, B.enemy.hp - B.ally.power]);
+  eq(pos(r.state, near.id), [2, 4], '後ろに敵がいて押せない');
+  eq(pos(r.state, farE.id), [2, 3], '奥の敵には届かない');
+  eq([hp(r.state, near.id), hp(r.state, farE.id)], [B.enemy.hp - B.ally.power, B.enemy.hp]);
+});
+test('1マスあいていれば、2マス先の敵に当たって押す', function () {
+  var s = empty(6);
+  var a = R.addAlly(s, 'wind', 2, 5);
+  var e = R.addEnemy(s, 'fire', 2, 3);
+  var r = fire(s, a, 'up');
+  eq(pos(r.state, e.id), [2, 2]);
 });
 test('押せないとき（盤の端・ユニット・通れないマス）はダメージだけ', function () {
   var s = empty(6);
@@ -299,18 +306,72 @@ test('押せないとき（盤の端・ユニット・通れないマス）は�
   var e2 = R.addEnemy(s2, 'fire', 2, 1);
   eq(pos(fire(s2, a2, 'up').state, e2.id), [2, 1], '川の手前');
 });
+// 押されたものが何かに当たったときの組み合わせ（PUSH_TABLE。オーナー 12/04）
+CH.C = 'crumble'; CH.A = 'abyss';
+function rock(s, x, y) { return R.addObject(s, 'rock', x, y); }
+function slime(s, x, y) { var e = R.addEnemy(s, 'water', x, y); R.findUnit(s, e.id).squish = true; return e; }
+test('岩: 風で押せる。風のダメージは受けない。通れない', function () {
+  var s = empty(6);
+  var a = R.addAlly(s, 'wind', 2, 5);
+  var o = rock(s, 2, 4);
+  var r = fire(s, a, 'up');
+  eq([pos(r.state, o.id), hp(r.state, o.id)], [[2, 3], 1]);
+  eq(R.reachableCells(r.state, a.id)['2,3'], undefined, '岩のマスには入れない');
+});
+test('岩 × スライム: スライムが倒れ、岩はそのマスへ進む', function () {
+  var s = empty(6);
+  var a = R.addAlly(s, 'wind', 2, 5);
+  var o = rock(s, 2, 4), sl = slime(s, 2, 3);
+  var r = fire(s, a, 'up');
+  eq([pos(r.state, o.id), pos(r.state, sl.id)], [[2, 3], null]);
+  ok(r.events.some(function (e) { return e.type === 'death' && e.id === sl.id; }), '倒れた');
+});
+test('岩 × ふつうの敵: ふさがっているので動かない', function () {
+  var s = empty(6);
+  var a = R.addAlly(s, 'wind', 2, 5);
+  var o = rock(s, 2, 4), e = R.addEnemy(s, 'fire', 2, 3);
+  var r = fire(s, a, 'up');
+  eq([pos(r.state, o.id), hp(r.state, e.id)], [[2, 4], B.enemy.hp]);
+});
+test('岩 × 崩れる壁: 両方壊れて、壁のマスは空きになる。崩れる壁は風を止め、風では壊れない', function () {
+  var s = board(['......', '......', '..C...', '......', '......', '......']);
+  var a = R.addAlly(s, 'wind', 2, 4);
+  var r0 = fire(s, a, 'up');
+  eq(tile(r0.state, 2, 2), 'crumble', '風だけでは壊れない');
+  var o = rock(s, 2, 3);
+  var r = fire(s, a, 'up');
+  eq([tile(r.state, 2, 2), pos(r.state, o.id)], ['empty', null]);
+});
+test('人・敵・岩 × 奈落: 落ちる（味方も）。奈落の上は風が吹き抜ける', function () {
+  var s = board(['......', '..A...', '......', '......', '......', '......']);
+  var a = R.addAlly(s, 'wind', 2, 3);
+  var e = tough(s, R.addEnemy(s, 'fire', 2, 2));
+  var r = fire(s, a, 'up');
+  eq(pos(r.state, e.id), null, '敵が落ちた');
+  ok(r.events.some(function (ev) { return ev.type === 'push' && ev.combo === 'fall'; }));
+  var s2 = board(['......', '..A...', '......', '......', '......', '......']);
+  var a2 = R.addAlly(s2, 'wind', 2, 3), o = rock(s2, 2, 2);
+  eq(pos(fire(s2, a2, 'up').state, o.id), null, '岩も落ちる');
+  var s3 = board(['......', '..A...', '......', '......', '......', '......']);
+  var w = R.addAlly(s3, 'wind', 2, 3), p = R.addAlly(s3, 'fire', 2, 2);
+  eq(pos(fire(s3, w, 'up').state, p.id), null, '味方も落ちる');
+  var s4 = board(['......', '......', '..A...', '......', '......', '......']);
+  var w4 = R.addAlly(s4, 'wind', 2, 3), e4 = tough(s4, R.addEnemy(s4, 'fire', 2, 1));
+  eq(pos(fire(s4, w4, 'up').state, e4.id), [2, 0], '奈落の上を吹き抜けて、奥の敵を押す');
+  eq(R.isPassable('abyss'), false, '歩いては入らない');
+});
 test('【新案】川の上を吹くと、川と風下の通り道が水たまりになる', function () {
   var s = board(['......', '......', '......', '......', '..R...', '......']);
   var a = R.addAlly(s, 'wind', 2, 5);
   var r = fire(s, a, 'up');
   eq([4, 3, 2].map(function (y) { return tile(r.state, 2, y); }), ['puddle', 'puddle', 'empty']);
 });
-test('【新案】川が水たまりになると通れるので、その先へ敵を押せる', function () {
+test('風は敵で止まるので、奥の川の水は運ばない。敵は川へは押せない', function () {
   var s = board(['......', '..R...', '......', '......', '......', '......']);
   var a = R.addAlly(s, 'wind', 2, 3);
   var e = R.addEnemy(s, 'fire', 2, 2);
   var r = fire(s, a, 'up');
-  eq([tile(r.state, 2, 1), pos(r.state, e.id)], ['puddle', [2, 1]]);
+  eq([tile(r.state, 2, 1), pos(r.state, e.id)], ['river', [2, 2]]);
 });
 test('押した先が泥沼ならはまる', function () {
   var s = board(['......', '......', '..D...', '......', '......', '......']);
@@ -903,13 +964,24 @@ console.log('\n■ 【新案・試し】風の形 2マス（風が残る）・�
 B.ideas.fireWhirl = true;
 
 B.windMode = 'breeze';
-test('風は正面2マス。通り道の空きに風が残り、敵は運ばれる', function () {
+test('風は正面2マス。通り道の空きに風が残る。敵に当たったら、そこまで', function () {
   var s = empty(6);
   var a = R.addAlly(s, 'wind', 2, 5);
+  var r0 = fire(s, a, 'up');
+  eq([tile(r0.state, 2, 4), tile(r0.state, 2, 3), tile(r0.state, 2, 2)], ['breeze', 'breeze', 'empty'], '誰もいなければ2マス');
   var e = R.addEnemy(s, 'fire', 2, 4);
   var r = fire(s, a, 'up');
-  eq([tile(r.state, 2, 4), tile(r.state, 2, 3), tile(r.state, 2, 2)], ['breeze', 'breeze', 'empty']);
-  eq(pos(r.state, e.id), [2, 3], '運ばれた先も風の中');
+  eq([tile(r.state, 2, 4), tile(r.state, 2, 3)], ['breeze', 'empty'], '当たったマスまで');
+  eq(pos(r.state, e.id), [2, 3], '敵は1マス押される');
+});
+test('breezeStays を切ると、風は何も残さない（外はこれ）', function () {
+  var was = B.breezeStays; B.breezeStays = false;
+  try {
+    var s = empty(6);
+    var a = R.addAlly(s, 'wind', 2, 5);
+    var r = fire(s, a, 'up');
+    eq([tile(r.state, 2, 4), tile(r.state, 2, 3)], ['empty', 'empty']);
+  } finally { B.breezeStays = was; }
 });
 test('風に火を入れると火の渦: 火が風を強くして2×2の渦に。中の全員に一定のダメージ', function () {
   var s = board(['......', '......', '..B...', '..B...', '......', '......']);
@@ -1084,12 +1156,28 @@ test('燃え広がり: 燃えた森のマスは強い炎（20）、それ以外�
 test('森なしの火 → 風では、弱い炎（威力は弱い炎のまま）', function () {
   var s = empty(6);
   var f = R.addAlly(s, 'fire', 2, 4);
-  var w = R.addAlly(s, 'wind', 2, 5);
-  var e = tough(s, R.addEnemy(s, 'fire', 2, 1));
+  var w = R.addAlly(s, 'wind', 3, 3);
+  var e = tough(s, R.addEnemy(s, 'fire', 0, 3));
   var st = fire(s, f, 'up').state;                     // (2,3) に小さな炎
-  var r = R.act(st, w.id, { to: [2, 5], dir: 'up' });  // (2,4) を越えて (2,3) の小さな炎に風
+  var r = R.act(st, w.id, { to: [3, 3], dir: 'left' }); // 隣の小さな炎に風
   eq(names(r.events, 'finisher'), ['燃え広がり']);
   eq(dealt(r, e.id), B.fire.weakDamage);
+});
+test('人の向こうの炎には、風が届かない（人で止まる）', function () {
+  var s = board(['......', '......', '..s...', '......', '......', '......']);
+  var w = R.addAlly(s, 'wind', 2, 4);
+  var e = tough(s, R.addEnemy(s, 'fire', 2, 3));
+  var r = fire(s, w, 'up');
+  eq(names(r.events, 'finisher'), []);
+  eq(pos(r.state, e.id), [2, 2], '炎のマスへ押されただけ');
+});
+test('炎の上に人が立っていたら、炎が先（燃え広がり。人は押されない）。オーナー 12/04', function () {
+  var s = board(['......', '......', '......', '..X...', '......', '......']);
+  var w = R.addAlly(s, 'wind', 2, 5);
+  var e = tough(s, R.addEnemy(s, 'fire', 2, 3));
+  var r = fire(s, w, 'up');
+  eq(names(r.events, 'finisher'), ['燃え広がり']);
+  eq(pos(r.state, e.id), [2, 3]);
 });
 test('森なしの風 → 火（火の渦）は弱い炎。2×2に森があれば、そのマスは強い炎（火の渦を入にして）', function () { B.ideas.fireWhirl = true; try { 
   var s = board(['......', '......', '..B...', '..B...', '......', '......']);
@@ -1259,14 +1347,14 @@ test('ideas を false にすると、その案だけ切れる', function () {
 
 console.log('\n■ 1発の中のダメージは1回');
 
-test('風で炎の起点へ押し込まれても、ダメージは大きい方の1回だけ', function () {
+test('風で炎へ押し込まれても、風は敵で止まっているので燃え広がりは起きない（直撃だけ）', function () {
   var s = board(['......', '......', '..X...', '......', '......', '......']);
   var a = R.addAlly(s, 'wind', 2, 4);
   var e = tough(s, R.addEnemy(s, 'fire', 2, 3));
   var r = fire(s, a, 'up');
-  eq(pos(r.state, e.id), [2, 2], '起点に押し込まれた');
-  eq(dealt(r, e.id), B.fire.weakDamage, '直撃1＋燃え広がり ではなく 燃え広がりだけ');
-  eq(r.events.filter(function (ev) { return ev.type === 'damage' && ev.id === e.id; }).length, 1);
+  eq(pos(r.state, e.id), [2, 2], '炎のマスへ押された');
+  eq(names(r.events, 'finisher'), []);
+  eq(dealt(r, e.id), B.ally.power);
 });
 
 console.log('\n■ 手番');
@@ -1501,8 +1589,54 @@ test('風で押された敵は、押された先から同じ向きで撃つ', fu
   eq(pos(st, e.id), [3, 2]);
   eq(R.forecast(st).enemies[0].cells, [[3, 3]], '予告の形も一緒に動く');
   var r = R.endTurn(st);
-  eq([tile(r.state, 3, 3), tile(r.state, 2, 3)], ['empty', 'empty'], '小さな炎はターン終了で消える');
+  // 敵がつけた小さな炎は、味方の手番のあいだ残る（オーナー 11/28「案Aでいい」）
+  eq([tile(r.state, 3, 3), tile(r.state, 2, 3)], ['smallfire', 'empty'], '敵の小さな炎はターン終了では消えない');
   eq(casts(r.events, e.id)[0].from, [3, 2]);
+});
+test('小さな炎は、つけた側の次の手番が来るまで燃える（オーナー 11/28「案Aでいい」）', function () {
+  var s = empty(6, true);
+  var e = R.addEnemy(s, 'fire', 2, 0);
+  R.findUnit(s, e.id).stand = 'still';
+  intend(s, e, 'down');                                   // (2,1) に吐く
+  var f = R.addAlly(s, 'fire', 5, 5);
+  var st = R.act(s, f.id, { dir: 'up' }).state;           // 味方の火: (5,4) に小さな炎
+  eq(tile(st, 5, 4), 'smallfire');
+  var r = R.endTurn(st);
+  eq(tile(r.state, 5, 4), 'empty', '味方の火は、そのターンの終わりに消える');
+  eq(tile(r.state, 2, 1), 'smallfire', '敵の火は、味方の手番のあいだ残る');
+  intend(r.state, e, 'right');                            // 次は (3,0) に吐く
+  var r2 = R.endTurn(r.state);
+  eq(tile(r2.state, 2, 1), 'empty', '敵の火は、敵の次の発動の前に消える');
+  eq(tile(r2.state, 3, 0), 'smallfire', '新しく吐いた火は残る');
+});
+test('気づく範囲: 範囲の外ではその場で前に撃ち、中に入ると動く（歩み1マス。オーナー 11/28）', function () {
+  var s = empty(9, true);
+  var e = R.addEnemy(s, 'fire', 4, 1, 'down');
+  var u = R.findUnit(s, e.id); u.wake = 'r3'; u.pace = 'one'; u.aim = 'near'; u.hpBase = 20;
+  var w = R.addAlly(s, 'wind', 4, 8);
+  var st = R.startBattle(s).state;
+  eq(pos(st, e.id), [4, 1]);
+  ok(R.findUnit(st, e.id).intent, '外にいても前に撃つ予告をする');
+  var r = R.endTurn(st);
+  eq(pos(r.state, e.id), [4, 1], '範囲の外では動かない');
+  eq(tile(r.state, 4, 2), 'smallfire', '前に吐いた火が残る');
+  var near = R.act(r.state, w.id, { to: [4, 6], dir: 'up' }).state;   // (4,1) から歩数5 → まだ外
+  var r2 = R.endTurn(near);
+  eq(pos(r2.state, e.id), [4, 1]);
+  var nearer = R.act(r2.state, w.id, { to: [4, 4], dir: 'left' }).state; // 歩数3 → 中（風は横へ）
+  var r3 = R.endTurn(nearer);
+  eq(pos(r3.state, e.id), [4, 2], '中に入ると1マス近づく（吐いた火の上に乗る）');
+  eq(R.findUnit(r3.state, e.id).facing, 'down');
+});
+test('吐いた火に風を撃つと、ドライヤーで上に立つ敵が燃える（敵の火も使える）', function () {
+  var s = empty(9, true);
+  var e = R.addEnemy(s, 'fire', 4, 2, 'down');
+  var u = R.findUnit(s, e.id); u.stand = 'still'; u.hpBase = 20; u.hp = u.maxHp = 20;
+  R.setTile(s, 4, 2, 'smallfire');
+  var w = R.addAlly(s, 'wind', 4, 4);
+  var st = R.act(s, w.id, { dir: 'up' }).state;   // (4,3) を吹き抜け、(4,2) の火に当たる
+  eq(R.findUnit(st, e.id).hp, 20 - 5, '弱い炎 5');
+  ok(R.findUnit(st, e.id).burn > 0, '火傷');
 });
 test('倒れた敵の予告は発動しない', function () {
   var s = empty(6, true);
@@ -2576,13 +2710,15 @@ test('風: 通り道に風が残っていれば、そこから奥へ強風に育
   eq(col(r.state, 3), ['empty', 'empty', 'gale', 'gale', 'gale', 'gale', 'empty']);
   ok(r.events.some(function (e) { return /風に風が重なって強風に育った/.test(e.text || ''); }), 'ログ');
 }, { galeLength: 4 }); });
-test('強風: 通り道の者は2マス運ばれる（強風の手前の者は1マス）', function () { withGrow(function () {
+test('強風: 強風の中で当たった者は2マス運ばれる。手前の者に当たれば、風はそこで止まる', function () { withGrow(function () {
   var s = board(['.......', '.......', '.......', '.......', '...B...', '.......', '.......']);
   var a = R.addAlly(s, 'wind', 3, 6);
-  var e1 = tough(s, R.addEnemy(s, 'fire', 3, 5));   // 風の手前（強風になる前）
   var e2 = tough(s, R.addEnemy(s, 'fire', 3, 3));   // 強風の中
   var r = fire(s, a, 'up');
-  eq([pos(r.state, e1.id), pos(r.state, e2.id)], [[3, 4], [3, 1]]);
+  eq(pos(r.state, e2.id), [3, 1], '2マス');
+  var e1 = tough(s, R.addEnemy(s, 'fire', 3, 5));   // 風の手前（強風になる前）
+  var r2 = fire(s, a, 'up');
+  eq([pos(r2.state, e1.id), pos(r2.state, e2.id)], [[3, 4], [3, 3]], '手前で止まる');
 }, { galeLength: 4 }); });
 test('強風: 2マス目に押せなければ1マスで止まる', function () { withGrow(function () {
   var s = board(['.......', '...M...', '.......', '.......', '...B...', '.......', '.......']);
@@ -3391,6 +3527,48 @@ test('途中の見せ方を記しても、盤面の結果は変わらない（�
   var last = {};
   r.events.forEach(function (e) { (e.trace || []).forEach(function (m) { m.cells.forEach(function (c) { last[c.x + ',' + c.y] = c.to; }); }); });
   Object.keys(last).forEach(function (k) { var p = k.split(','); eq(last[k], tile(r.state, +p[0], +p[1]), k + ' の最後の瞬間の自然が、結果の盤面と同じ'); });
+});
+
+// ---------------------------------------------------------------
+console.log('\n■ 火を吹くドラゴン（stages/火を吹くドラゴン.json。.claude/IMPROVE_ドラゴン.md）');
+function dragonStage() {
+  var SIO = require('../game/stages_io.js');
+  var f = SIO.fromFiles(R, JSON.parse(require('fs').readFileSync(__dirname + '/../stages/火を吹くドラゴン.json', 'utf8')));
+  return R.startBattle(SIO.build(R, f.items[0].def).state).state;
+}
+function dragonTurns(s, moves) {
+  var w = R.alliesOf(s)[0].id;
+  moves.forEach(function (m) {
+    if (s.result) return;
+    var r = R.act(s, w, { to: m[0], dir: m[1], shoot: m[2] });
+    if (!r.ok) throw new Error('動けない: ' + r.error);
+    s = r.state;
+    if (!s.result) s = R.endTurn(s).state;
+  });
+  return s;
+}
+test('ドラゴン: 吐いた火に風を撃ち続けると（ドライヤー）、3回で倒れる', function () {
+  var s = dragonTurns(dragonStage(), [
+    [[4, 17], 'up', false], [[4, 15], 'up', false], [[4, 13], 'up', false],   // 気づく範囲の外では、ドラゴンは動かずに前へ吐き続ける
+    [[4, 12], 'up'], [[4, 12], 'up'], [[4, 13], 'up']]);                       // 吐いた火の上に乗るドラゴンへ、2マス先から吹き返す
+  eq(R.enemiesOf(s).length, 0, 'ドラゴンが倒れた');
+  ok(!s.result, '倒しただけでは勝ちにならない（ゴールへ行く）');
+});
+test('ドラゴン: 倒さずに脇を抜けても、ゴールに着けば勝ち', function () {
+  var path = [[[2, 19], 'up', false], [[0, 19], 'up', false]];
+  for (var y = 17; y >= 1; y -= 2) path.push([[0, y], 'up', false]);
+  path.push([[0, 0], 'up', false]);
+  var s = dragonTurns(dragonStage(), path);
+  eq(s.result, 'win');
+  eq(R.enemiesOf(s).length, 1, 'ドラゴンは残っている');
+});
+test('ドラゴン: 風を直接当てても 1 しか減らない', function () {
+  var s = dragonStage(), d = R.enemiesOf(s)[0];
+  var w = R.alliesOf(s)[0];
+  R.findUnit(s, w.id).x = 4; R.findUnit(s, w.id).y = 11; R.findUnit(s, d.id).facing = 'up';   // 火は (4,10) の上ではなく、ドラゴンの後ろ
+  R.setTile(s, 4, 10, 'empty');
+  var r = R.act(s, w.id, { dir: 'up' });
+  eq(R.findUnit(r.state, d.id).hp, 20 - 1);
 });
 
 // ---------------------------------------------------------------

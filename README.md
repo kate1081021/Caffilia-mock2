@@ -8,6 +8,7 @@
 
 - `index.html` をダブルクリック → 展示モード（試遊の人が遊ぶ形）。最初の画面の「はじめから遊ぶ」で、チュートリアルを一覧の順に遊べる。
 - `index.html#dev` → 開発モード（ステージを作ってすぐ試す・共有する）。
+- `adventure.html` → 外（アドベンチャー）。広いマップを風の魔法使い1人でリアルタイムに進み、風で「押す」（岩・敵・奈落）と「風 × 火」を自分で見つける（試し。最初の画面の「アドベンチャーモード」から、地図と区画のステージを順番に進む。順番は開発モードで入れ替える。公開版では `/latest/adventure.html`）。
 - 公開版: https://caffilia-jkwzvlbc7.kate108superstar.workers.dev/latest/
 
 ## どんなゲームか
@@ -37,6 +38,7 @@
 | [docs/画面構成.md](docs/画面構成.md) | 展示モードと開発モード・遊ぶ画面の配置・エディット・見た目・保存と共有 |
 | [docs/条件の書き方.md](docs/条件の書き方.md) | 勝ち・負け・「クリアする」・ミッションを、ステージのデータに条件として書く形（部品・数え・ひな形） |
 | [docs/会話の書き方.md](docs/会話の書き方.md) | ステージの前後の会話（まえげき・あとげき）と、会話に出すキャラ |
+| [docs/外（アドベンチャー）.md](docs/外（アドベンチャー）.md) | 外のページ: 遊び方・区画との違い・地図・スライム・時間の進め方・外の設定・作り |
 | [docs/答え合わせの記録.md](docs/答え合わせの記録.md) | Unity の C# が JS と同じに動くかを比べる記録（作り方・形・比べ方） |
 | [CLAUDE.md](CLAUDE.md) | 作るときの約束。コア・目指すもの・段階・シナジーの生まれ方・柱・制約・やらないこと（ここまでオーナーが決める）・案の出し方・書き換えのルール・技術の約束（公開も）・進め方 |
 | [NOTES.md](NOTES.md) | 遊んで分かったこと・今の課題 |
@@ -46,6 +48,7 @@
 
 ```
 index.html   ダブルクリックで遊ぶ
+adventure.html 外（アドベンチャー）。ダブルクリックで遊ぶ
 README.md    この文書（全体の説明）
 CLAUDE.md    作るときの約束
 NOTES.md     今わかっていること・課題
@@ -63,6 +66,7 @@ game/        ゲーム本体
   style.css    見た目
   img/         駒の絵（名前の一覧.txt）
   sound/       メインBGM（ずっとループ）
+adventure/   外のページ（設定・地図・動き・画面）。世界のルールは game/rules.js をそのまま使う
 tests/       テストと調べもの用の道具
 tools/       公開（publish.js）と共有の置き場所（stage_worker.mjs）・答え合わせの記録（golden.js）
 archive/     活動ログと昔の版
@@ -85,7 +89,7 @@ node tests/scenarios.js
 node tests/serve.js
 ```
 
-- `tests/run.js` はルールのテスト、`tests/scenarios.js` は決まった手順を最後まで動かして確かめる。ほかに `tests/simul.js`（一斉発動・チュートリアル）・`tests/ex3.js`（③）・`tests/stages.js`（エディットのステージ）・`tests/stage_api.js`（共有の置き場所）・`tests/settings.js`（設定の色と名前）・`tests/conditions.js`（勝ち負けの条件）・`tests/talk.js`（会話とキャラの登録）・`tests/plays.js`（プレイ集の記録と背番号）。ルールを変えたら全部通す（11/03 にすべて通るようにした）。
+- `tests/run.js` はルールのテスト、`tests/scenarios.js` は決まった手順を最後まで動かして確かめる。ほかに `tests/simul.js`（一斉発動・チュートリアル）・`tests/ex3.js`（③）・`tests/stages.js`（エディットのステージ）・`tests/stage_api.js`（共有の置き場所）・`tests/settings.js`（設定の色と名前）・`tests/conditions.js`（勝ち負けの条件）・`tests/talk.js`（会話とキャラの登録）・`tests/plays.js`（プレイ集の記録と背番号）・`tests/golden.js`（答え合わせの記録）・`tests/adventure.js`（外のページ）。ルールを変えたら全部通す（11/03 にすべて通るようにした）。
 - `tests/` のほかのファイル（`_play.js`・`autoplay.js`・`mission_search.js`・`ex3_search.js` など）は、手を探したり数を見たりする調べもの用の道具。
 - `tests/serve.js` は http://localhost:8765 で画面を開く（共有の置き場所も手元で動く）。
 - Cloudflare への公開は、Claude Code に「クラウドフレアにあげて」（`.claude/skills/cloudflare-publish`）。

@@ -8,7 +8,7 @@
  *   --no-push                      … commit・push をしない（確かめる用）
  *
  * publish/ はこのモックとは別の git リポジトリ（private、Cloudflare（Workers の静的サイト）が main を公開する）。
- * 公開するのは index.html が読み込むファイルと、駒の絵のフォルダ img/ の画像だけ。仕様・メモ・テスト・バックアップは出さない。
+ * 公開するのは index.html と外（adventure.html）が読み込むファイルと、駒の絵のフォルダ img/ の画像だけ。仕様・メモ・テスト・バックアップは出さない。
  */
 'use strict';
 
@@ -48,6 +48,21 @@ function pageFiles(html) {
   var fontDir = path.join(ROOT, 'game', 'fonts');
   if (fs.existsSync(fontDir)) fs.readdirSync(fontDir).forEach(function (n) {
     if (/^[a-z0-9]{1,24}\.js$/.test(n) && files.indexOf('game/fonts/' + n) === -1) files.push('game/fonts/' + n);
+  });
+  return files;
+}
+
+// index.html のほかに出すページ（同じ版のフォルダに並べる）。外（アドベンチャー）は /<版>/adventure.html で開く（オーナー 12/04）
+var EXTRA_PAGES = ['adventure.html'];
+function extraFiles(files) {
+  EXTRA_PAGES.forEach(function (page) {
+    if (!fs.existsSync(path.join(ROOT, page))) return;
+    var re = /<(?:script[^>]*\ssrc|link[^>]*\shref)="([^"]+)"/g, html = fs.readFileSync(path.join(ROOT, page), 'utf8'), m;
+    if (files.indexOf(page) === -1) files.push(page);
+    while ((m = re.exec(html))) {
+      if (/^[a-z]+:|^\/\//i.test(m[1])) continue;
+      if (files.indexOf(m[1]) === -1) files.push(m[1]);
+    }
   });
   return files;
 }
@@ -135,7 +150,7 @@ function main() {
   }
 
   var html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  var files = pageFiles(html);
+  var files = extraFiles(pageFiles(html));
   var bad = files.filter(isForbidden);
   if (bad.length) { console.error('公開してはいけないファイルを読み込んでいます: ' + bad.join(', ')); process.exit(1); }
 
@@ -145,6 +160,7 @@ function main() {
     var to = path.join(dest, f);
     fs.mkdirSync(path.dirname(to), { recursive: true });
     if (f === 'index.html') fs.writeFileSync(to, publishedHtml(html));
+    else if (EXTRA_PAGES.indexOf(f) !== -1) fs.writeFileSync(to, publishedHtml(fs.readFileSync(path.join(ROOT, f), 'utf8')));
     else fs.copyFileSync(path.join(ROOT, f), to);
   });
   var version = { name: name, publishedAt: stamp(new Date()) };
@@ -186,4 +202,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { pageFiles: pageFiles, isForbidden: isForbidden, publishedHtml: publishedHtml };
+module.exports = { pageFiles: pageFiles, extraFiles: extraFiles, isForbidden: isForbidden, publishedHtml: publishedHtml };

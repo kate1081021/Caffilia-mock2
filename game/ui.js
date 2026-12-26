@@ -41,6 +41,17 @@
   var EXHIBIT = window.CAFILIA_MODE === 'exhibit';
   var EXHIBIT_STAGES = ['tut1', 'tut2', 'ex3'];   // 初めからあるチュートリアル①②③（コードに入っているもの。展示の並びの初めの形）。今あるチュートリアルは tutIds()（足す・消すで変わる）
   var EXHIBIT_NEXT_MS = 400;                      // クリアしてから右下の「次へ」を受け付けるまでの間（勢いの連打で飛ばさないように）
+  // 外（アドベンチャー。adventure.html）の入口から来たとき（オーナー 12/04）: ?stage=tut:<id>（か all:<名前>）&back=adventure.html
+  //   そのステージだけを遊び、クリアしたら右下の「次へ」で外へ戻る（back?result=clear）。左上の「⌂ 外へ戻る」でやめて戻る（back?result=leave）。
+  //   戻り先は同じフォルダのページだけ（ほかのサイトへは飛ばない）
+  var ADV = (function () {
+    try {
+      var q = new URLSearchParams(window.location.search || ''), st = q.get('stage'), back = q.get('back') || 'adventure.html';
+      if (!/^[A-Za-z0-9_\-]+\.html$/.test(back)) back = 'adventure.html';
+      return EXHIBIT && st ? { stage: st, back: back } : null;
+    } catch (e) { return null; }
+  })();
+  function advReturn(result) { window.location.href = ADV.back + '?result=' + result; }
 
   // 展示ステージ③（s.ex）: 画面の見せ方（ミッション）
   function exOf(st) { st = st || app.state; return (st && st.ex) || null; }
@@ -144,7 +155,7 @@
     'txTalkBefore', 'txTalkAfter', 'btnTalkBefore', 'btnTalkAfter', 'btnTalkForget', 'talkChars',
     'missionBar', 'missionTools', 'stageHint', 'cellInfo',
     'orderPanel', 'btnHowto', 'howto', 'howtoTitle', 'howtoList', 'howtoClose',
-    'btnSavePlay', 'rpCard', 'rpBar', 'rpStop', 'rpSpeed', 'rpNow', 'btnMidTune'].forEach(function (id) { el[id] = $(id); });
+    'btnSavePlay', 'rpCard', 'rpBar', 'rpStop', 'rpSpeed', 'rpNow', 'btnMidTune', 'btnQuiet'].forEach(function (id) { el[id] = $(id); });
 
   function esc(t) {
     return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; });
@@ -219,6 +230,7 @@
   }
 
   function showBanner(text, sub) {
+    if (!app.editMode && quietOf().indexOf('finisher') >= 0) { el.banner.classList.remove('show'); return; }   // 決め手の名前を出さないステージ（あとで出すに戻しても、遅れて出ない）
     el.banner.innerHTML = (sub ? '<span class="banner-sub">' + esc(sub) + '</span>' : '') + '<span class="banner-main">' + esc(text) + '</span>';
     el.banner.classList.toggle('combo', !!sub);
     el.banner.classList.remove('show');
@@ -510,7 +522,8 @@
     clearTimeout(exhibitAfterPlayback.timer);
     var go = function () {
       if (app.state !== st || app.busy || app.editMode || app.run !== run) return;   // 待っている間に1手戻した・ほかを読んだ
-      if (run.kind === 'start' && run.i + 1 < run.list.length) exhibitPlay('start', run.list, run.i + 1);
+      if (run.kind === 'adventure') advReturn('clear');   // 外から来た: クリアしたら外へ戻る
+      else if (run.kind === 'start' && run.i + 1 < run.list.length) exhibitPlay('start', run.list, run.i + 1);
       else exhibitScreen(run.kind === 'start' ? 'thanks' : 'clear');
     };
     var wait = function () {
@@ -773,6 +786,40 @@
     else if (b.hasAttribute('data-mt-reset')) Object.keys(MID_DEF).forEach(function (k) { midTuneSet(k, MID_DEF[k]); });
   });
   if (el.btnMidTune) el.btnMidTune.addEventListener('click', function () { midTune(); el.btnMidTune.blur(); });
+
+  // 開発モードの「文字」（オーナー 11/28）: このステージで画面に出さない文字（QUIET）を、遊びながら1つずつ入/切する。
+  //   遊んでいる盤面と、作っているステージ（テストプレイなら app.draft）の両方に入れるので、エディットに戻っても・保存しても残る
+  var quietEl = null;
+  function quietPanel() {
+    if (!quietEl) { quietEl = document.createElement('div'); quietEl.id = 'quiet-tune'; quietEl.className = 'tune-pop'; document.body.appendChild(quietEl); }
+    var q = quietOf();
+    quietEl.innerHTML = '<div class="tt-head"><b>出さない文字</b><small>このステージだけ。遊ぶ画面で隠す（エディットでは全部出る）</small></div>' +
+      QUIET.map(function (p) { return '<label class="tt-row"><span>' + esc(p[1]) + '</span><input type="checkbox" data-q="' + p[0] + '"' + (q.indexOf(p[0]) >= 0 ? ' checked' : '') + '></label>'; }).join('') +
+      '<div class="tt-btns"><button type="button" data-q-all="1">ぜんぶ隠す</button><button type="button" data-q-none="1">ぜんぶ出す</button><button type="button" class="primary" data-q-close="1">閉じる</button></div>';
+    quietEl.hidden = false;
+  }
+  function setQuiet(list) {
+    var put = function (s) { if (!s) return; if (list.length) s.quiet = list.slice(); else delete s.quiet; };
+    app.state = R.clone(app.state); put(app.state);
+    if (app.draft && app.draft.state && (app.editMode || testing())) { put(app.draft.state); if (!app.editMode) keepDraft(); }
+    render();
+    if (quietEl && !quietEl.hidden) quietPanel();
+  }
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (!quietEl || !quietEl.contains(t) || !t.hasAttribute('data-q')) return;
+    var k = t.getAttribute('data-q'), q = quietOf().filter(function (x) { return x !== k; });
+    if (t.checked) q.push(k);
+    setQuiet(QUIET.map(function (p) { return p[0]; }).filter(function (x) { return q.indexOf(x) >= 0; }));
+  });
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('#quiet-tune button');
+    if (!b) return;
+    if (b.hasAttribute('data-q-close')) quietEl.hidden = true;
+    else if (b.hasAttribute('data-q-all')) setQuiet(QUIET.map(function (p) { return p[0]; }));
+    else if (b.hasAttribute('data-q-none')) setQuiet([]);
+  });
+  if (el.btnQuiet) el.btnQuiet.addEventListener('click', function () { if (quietEl && !quietEl.hidden) quietEl.hidden = true; else quietPanel(); el.btnQuiet.blur(); });
 
   // ---------------------------------------------------------------
   // 選択と行動
@@ -1262,8 +1309,31 @@
     h.classList.toggle('view-flat', !depth);
   }
 
+  // 画面に出さない文字（オーナー 11/28「文字がなくても伝わるステージにしたい」）: ステージの quiet に並べたものを、遊ぶ画面で隠す（エディットでは全部出す）。
+  //   どれを残すかは遊んで決めるので、開発モードの「文字」で1つずつ入/切できる（ステージと一緒に残る）。隠し方は style.css の html.q-○○
+  var QUIET = [
+    ['howto', '遊び方のボタン'],
+    ['goal', '盤面の上の一言・ミッション'],
+    ['cellInfo', '押したマスの情報'],
+    ['retryHint', 'やり直したあとのヒント'],
+    ['tileLabel', '自然の字（森・炎 など）'],
+    ['unitText', '駒の字と HP の数（HP は棒に）'],
+    ['marks', '予告・ゴールなどの印の字'],
+    ['stanceTag', '構えの札（①風→）'],
+    ['damage', 'ダメージの数字'],
+    ['finisher', '決め手の名前（火×風！）'],
+    ['side', '右上（味方・発動の順番・敵）'],
+    ['symbols', 'ボタンを記号だけに']
+  ];
+  function quietOf(s) { return ((s || app.state) && (s || app.state).quiet) || []; }
+  function applyQuiet() {
+    var q = app.editMode ? [] : quietOf(), h = document.documentElement;
+    QUIET.forEach(function (p) { h.classList.toggle('q-' + p[0], q.indexOf(p[0]) >= 0); });
+  }
+
   function render(animate) {
     applyView();
+    applyQuiet();
     renderMission();
     renderStatus();
     renderBoard(!!animate);
@@ -1274,6 +1344,57 @@
     renderSavePlay();   // プレイ集: クリアしたら「この攻略を保存する」
     fitBoard();
     fitDepth();
+    applyCam();
+  }
+
+  // 画面が追う（オーナー 11/28「縦２０は欲しい」）: 縦が camera.rows 段より長い盤面は、その段数だけを今の大きさのマスで出し、
+  //   風の人（選んでいる味方。いなければ動かせる最初の味方）に合わせて上下に送る。盤面の上でホイールを回すと手で送れる（動いた味方が変わると戻る）。
+  //   盤面はまるごと描いたまま、ずらして（--cam-y）枠（.board-wrap.cam）で切る。マスの場所を測る見せ方（数字・光）は、ずらした後の場所を測るのでそのまま
+  function camRows() { return Math.min(R.rowsOf(app.state), B.camera.rows); }
+  function camFocusRow() {
+    var st = app.state, u = app.sel ? R.findUnit(st, app.sel) : null;
+    if (!u && app.editMode && app.editPick) u = R.findUnit(st, app.editPick);
+    if (!u) u = R.controllableOf(st)[0] || R.alliesOf(st)[0];
+    return u ? u.y : R.rowsOf(st) - 1;
+  }
+  function applyCam() {
+    var b = el.board, wrap = el.boardWrap, st = app.state;
+    var n = st.size, rows = R.rowsOf(st), vr = camRows();
+    var on = rows > vr && cellEls.length === n * rows && !!wrap.offsetParent;
+    wrap.classList.toggle('cam', on);
+    if (!on) { b.style.removeProperty('--cam-y'); wrap.style.removeProperty('height'); app.camK = 0; return; }
+    var focus = camFocusRow(), sig = (app.sel || app.editPick || '') + ':' + focus;
+    if (app.camHand !== null && app.camHand !== undefined && app.camHandSig !== sig) app.camHand = null;   // 味方が動いたら、手で送った分は戻す
+    var k = app.camHand !== null && app.camHand !== undefined ? app.camHand : focus - (vr - 1 - B.camera.below);
+    k = Math.max(0, Math.min(rows - vr, k));
+    app.camK = k;
+    var top0 = cellEls[0].el.offsetTop, topK = cellEls[k * n].el.offsetTop;
+    // 測るときは、すべらせる前の止まった形で測る（すべっている途中を測ると、枠が高くなりすぎる）
+    var prevY = b.style.getPropertyValue('--cam-y'), nextY = (top0 - topK) + 'px';
+    b.style.transition = 'none';
+    b.style.setProperty('--cam-y', nextY);
+    var last = cellEls[(k + vr - 1) * n].el;
+    var flatH = last.offsetTop - topK + last.offsetHeight + 2 * top0;   // 見せる段だけの盤面の高さ（傾ける前）
+    if (viewNow() !== 'depth') { wrap.style.height = flatH + 'px'; camSlide(prevY, nextY); return; }
+    // 奥行き: 消点は、見せる段だけの盤面だったときと同じ所に止める（枠の高さで動かないように）。そのうえで、傾けた後の最後の段の下のふちまで
+    wrap.style.setProperty('--cam-po', Math.round(flatH * 0.3) + 'px');
+    var h = last.getBoundingClientRect().bottom - wrap.getBoundingClientRect().top + top0;
+    wrap.style.height = Math.max(120, Math.round(h)) + 'px';
+    camSlide(prevY, nextY);
+  }
+  // 測り終えたら、前の場所から新しい場所へすべらせる
+  function camSlide(prevY, nextY) {
+    var b = el.board;
+    if (prevY && prevY !== nextY) { b.style.setProperty('--cam-y', prevY); void b.offsetWidth; }
+    b.style.transition = '';
+    b.style.setProperty('--cam-y', nextY);
+  }
+  function camScroll(d) {
+    if (!el.boardWrap.classList.contains('cam')) return false;
+    app.camHand = Math.max(0, Math.min(R.rowsOf(app.state) - camRows(), (app.camK || 0) + d));
+    app.camHandSig = (app.sel || app.editPick || '') + ':' + camFocusRow();
+    applyCam();
+    return true;
   }
 
   // 奥行きの見た目: 傾けると盤面の縦が縮むので、盤面の場所の横幅と画面の下に収まるまで大きくする（style.css の --fit）。
@@ -1291,7 +1412,9 @@
     var r = b.getBoundingClientRect(), area = el.boardWrap.parentNode.getBoundingClientRect();
     // 5×5 より小さい盤面は、5×5 の盤面だったときと同じだけ大きくする（マスの大きさを 5×5 と同じに。オーナー 11/15）
     var n = app.state.size, rows = R.rowsOf(app.state), vw = r.width * Math.max(n, 5) / n, vh = r.height * Math.max(rows, 5) / rows;
-    var availH = window.innerHeight - r.top - 16, s = area.width / vw;
+    var vr = camRows(), top = r.top;
+    if (rows > vr) { vh = r.height * vr / rows; top = el.boardWrap.getBoundingClientRect().top; }   // 画面が追う盤面: 見せる段だけで収める
+    var availH = window.innerHeight - top - 16, s = area.width / vw;
     if (availH > 200) s = Math.min(s, availH / vh);   // 縦に並ぶ狭い画面では、横だけで決める
     b.style.setProperty('--fit', Math.max(0.5, s * 0.98).toFixed(3));
   }
@@ -1305,7 +1428,11 @@
     app.aboveH = above;
     document.documentElement.style.setProperty('--above', above + 'px');
   }
-  window.addEventListener('resize', function () { app.aboveH = null; fitBoard(); fitDepth(); });
+  window.addEventListener('resize', function () { app.aboveH = null; fitBoard(); fitDepth(); applyCam(); });
+  el.boardWrap.addEventListener('wheel', function (e) {
+    if (!e.deltaY || !camScroll(e.deltaY > 0 ? 1 : -1)) return;
+    e.preventDefault();
+  }, { passive: false });
 
   // 盤面の上の枠: このステージで何をすればいいかの一言（ステージの文 texts.goal）と、ミッションだけを出す。
   //   お題の名前・勝ち方・残りの数は出さない（オーナー 11/15「お題を消したい。敵残り一体もいらない」）
@@ -1484,7 +1611,8 @@
     if (u.stand === 'boss') return '動き: ボス（1ターンに1マス前へ進み、体の前の' + B.stage3.bossReach + '列に一撃を予告する。ふさがれていたら進まない。普通の魔法はほとんど効かない）';
     if (u.stand === 'float') return '動き: 浮く（地形に関係なく、風の人へまっすぐ1ターンに' + B.stage3.minionMove + 'マス。隣に来たら体当たりを予告する）';
     if (u.stand === 'march') return '動き: ' + R.PERSONA.stand.march + '（敵の番に、向いている方へ1マス進み、構える味方が魔法の真ん中に来たらそのまま撃つ。移動と魔法はセット）';
-    return '狙い: ' + R.PERSONA.aim[u.aim] + '／避ける: ' + R.PERSONA.avoid[u.avoid] + '／越える: ' + R.PERSONA.cross[u.cross];
+    return '狙い: ' + R.PERSONA.aim[u.aim] + '／避ける: ' + R.PERSONA.avoid[u.avoid] + '／越える: ' + R.PERSONA.cross[u.cross] +
+      (R.wakeRange(u) ? '／気づく: ' + R.PERSONA.wake[u.wake] + '（外にいる間は、その場で前に撃つ）' : '') + (u.pace === 'one' ? '／歩み: 1マス' : '');
   }
 
   function unitHtml(u, st, view) {
@@ -1522,7 +1650,8 @@
     if (img) cls.push('has-img');
     var h = '<div class="' + cls.join(' ') + '" data-id="' + u.id + '" style="--rot:' + DIR_ROT[facing] + 'deg' + (u.size > 1 ? ';--sz:' + u.size : '') + '">' +
       '<span class="u-shadow"></span>' + (u.npc ? '<span class="u-nomove" title="構える味方は動かせない"></span>' : '') + (img ? '<img class="u-img" src="' + img + '" alt="">' : '') +
-      '<span class="facing"></span><span class="u-name">' + name + '</span><span class="u-hp">HP' + u.hp + '</span>';
+      '<span class="facing"></span><span class="u-name">' + name + '</span><span class="u-hp">HP' + u.hp + '</span>' +
+      '<span class="u-bar" style="--hpf:' + Math.max(0, Math.min(1, u.hp / (u.maxHp || u.hp || 1))).toFixed(3) + '"></span>';   // 字を出さないステージの HP（html.q-unitText のときだけ見える）
     if (u.side === 'enemy') {
       if (u.stand !== 'rush') h += '<span class="u-magic">' + esc(R.magicName(u.magic)) + '</span>';   // 突進の敵は魔法を撃たない
       h += '<span class="u-persona" title="' + esc(personaText(u)) + '">' + esc(personaMark(u)) + '</span>';
@@ -1627,6 +1756,7 @@
     var n = st.size, rows = R.rowsOf(st);   // 横 n・縦 rows（チュートリアル②は 5×8）
     el.board.style.setProperty('--n', n);
     el.board.style.setProperty('--rows', rows);
+    el.board.style.setProperty('--vrows', Math.min(rows, B.camera.rows));   // 画面が追う盤面: マスの大きさは見せる段数で決める（applyCam）
     // 盤面に立てる絵の高さ（設定。オーナー 11/13）: 元の高さ（style.css）に対する倍率。盤面の大きさごとに変えられる
     if (CS) {
       var ps = CS.pieceSize(curSettings, n, rows);
@@ -1893,12 +2023,19 @@
 
     var unitByCell = {};
     st.units.forEach(function (x) { unitByCell[key(x.x, x.y)] = x; });
+    // 敵の気づく範囲（オーナー 11/28）: 範囲の中に入ると、その敵は動き出す。うすい色で出す（文字は出さない）
+    var wakeAt = memo('wake', [st], function () {
+      var o = {};
+      R.enemiesOf(st).forEach(function (e) { R.wakeCells(st, e).forEach(function (c) { o[key(c[0], c[1])] = true; }); });
+      return o;
+    });
 
     for (var y = 0; y < rows; y++) {
       for (var x = 0; x < n; x++) {
         var k = key(x, y);
         var tile = R.getTile(st, x, y);
         var cls = ['cell', 't-' + tile];
+        if (wakeAt[k]) cls.push('wake');
         if (reach[k] !== undefined) cls.push('reach');
         if (moveFrom[k]) cls.push('move-from');
         if (app.info && app.info[0] === x && app.info[1] === y && !app.editMode) cls.push('info-at');
@@ -2238,7 +2375,7 @@
       }
     } else {
       h += '<div class="u-card-grid">' + Object.keys(R.PERSONA).map(function (f) {
-        var label = { aim: '狙い', avoid: '避ける', cross: '越える', stand: '動き' }[f] || f;
+        var label = { aim: '狙い', avoid: '避ける', cross: '越える', stand: '動き', wake: '気づく', pace: '歩み' }[f] || f;
         return '<span class="lbl">' + label + '</span><select data-id="' + id + '" data-field="' + f + '">' + Object.keys(R.PERSONA[f]).map(function (v) {
           return '<option value="' + v + '"' + (u[f] === v ? ' selected' : '') + '>' + esc(R.PERSONA[f][v]) + '</option>';
         }).join('') + '</select>';
@@ -2277,7 +2414,7 @@
     if (win === 'boss' && !R.enemiesOf(st).some(function (e) { return e.stand === 'boss'; })) lack.push('動きが「ボス」の敵がいない（どれか1体を倒しただけで勝ちになる）');
     if (win === 'defense' && !R.objectsOf(st, 'village').length) lack.push('村がない');
     if (win === 'escort' && !R.objectsOf(st, 'wagon').length) lack.push('トロッコがない');
-    if (win === 'escort' && !(mi.goal || []).length) lack.push('ゴールがない');
+    if ((win === 'escort' || win === 'reach') && !(mi.goal || []).length) lack.push('ゴールがない');
     if (win === 'retrieve' && !mi.treasure) lack.push('宝がない');
     if (win === 'retrieve' && !(mi.exit || []).length) lack.push('帰り口がない');
     if (!R.controllableOf(st).length) lack.push('動かせる味方がいない');
@@ -3119,14 +3256,15 @@
       el.home.innerHTML = logo + '<div class="ex-mid">' +
         '<div class="home-list ex-menu ex-menu-big">' +
         (L.start.length ? btn('data-ex="start"', ui('exStart', 'はじめから遊ぶ'), 'primary home-stage') : '') +
-        (L.pick.length ? btn('data-ex="pick"', ui('exPick', 'ステージを選んで遊ぶ')) : '') + '</div>' +
+        (L.pick.length ? btn('data-ex="pick"', ui('exPick', 'ステージを選んで遊ぶ')) : '') +
+        (window.ADV_MAP ? btn('data-ex="adventure"', ui('exAdventure', 'アドベンチャーモード')) : '') + '</div>' +
         '<p class="ex-touch">' + esc(ui('exTouch', 'タッチでプレイ！！')) + '</p></div>';
     }
   }
   // 並びの i 番目から遊ぶ（見つからなくなったものは飛ばす）
   function exhibitPlay(kind, list, i) {
     while (i < list.length && !refOk(list[i])) i++;
-    if (i >= list.length) { exhibitScreen(kind === 'start' ? 'thanks' : 'clear'); return; }
+    if (i >= list.length) { if (kind === 'adventure') advReturn('leave'); else exhibitScreen(kind === 'start' ? 'thanks' : 'clear'); return; }
     app.run = { kind: kind, list: list, i: i };
     showHome(false);
     loadRef(list[i]);
@@ -3161,6 +3299,56 @@
       sec('はじめから遊ぶ の順番', 'チュートリアルの並びどおり', L.start) +
       sec('ステージを選んで遊ぶ に出すもの', 'チュートリアルと、メインステージ（どちらも一覧の並びどおり。非公開ステージは出ない）', L.pick) +
       '<div class="home-list"><button type="button" data-lu-back="1">一覧に戻る</button></div>';
+  }
+  // ---------------------------------------------------------------
+  // アドベンチャーモードの順番（開発モード。オーナー 12/04「展示はそれでいいけど、開発モードにしたらその順番入れ替えができるように」）
+  //   外の地図（adventure/map.js の MAPS）と区画のステージを進む順番。はじめの順は adventure/map.js の COURSE。
+  //   ▲▼ で入れ替えると、このブラウザに覚える（ADV_MAP.COURSE_KEY。外のページ adventure.html が読む）。共有の置き場所には書かない
+  // ---------------------------------------------------------------
+  function advOrderGet() {
+    try { return JSON.parse(window.localStorage.getItem(window.ADV_MAP.COURSE_KEY) || 'null'); } catch (e) { return null; }
+  }
+  function advCourse() { return window.ADV_MAP.course(advOrderGet()); }
+  function advOrderSet(steps) {
+    try { window.localStorage.setItem(window.ADV_MAP.COURSE_KEY, JSON.stringify(steps.map(window.ADV_MAP.stepKey))); }
+    catch (e) { window.alert('順番を覚えられませんでした（このブラウザでは残せません）'); }
+  }
+  function renderAdvCourse() {
+    var AM = window.ADV_MAP, steps = advCourse(), changed = advOrderGet() !== null;
+    var rows = steps.map(function (st, i) {
+      var miss = st.map ? !AM.find(st.map) : (app.shared.loaded && !refOk(st.stage));
+      return '<div class="home-row adv-row' + (miss ? ' missing' : '') + '">' +
+        '<b class="lu-no">' + (i + 1) + '</b>' +
+        '<span class="adv-kind ' + (st.map ? 'map' : 'stage') + '">' + (st.map ? '外の地図' : '区画') + '</span>' +
+        '<span class="home-title">' + esc(AM.stepName(st)) + (miss ? ' <small class="danger">見つかりません（読めないと、入っても外へ戻る）</small>' : '') + '</span>' +
+        '<span class="adv-how muted">' + esc(st.map ? 'G に着くと次へ' : 'クリアすると次へ') + '</span>' +
+        '<span class="adv-mv">' +
+          '<button type="button" data-advc-mv="' + i + '" data-to="' + (i - 1) + '" title="上へ"' + (i ? '' : ' disabled') + '>▲</button>' +
+          '<button type="button" data-advc-mv="' + i + '" data-to="' + (i + 1) + '" title="下へ"' + (i < steps.length - 1 ? '' : ' disabled') + '>▼</button>' +
+        '</span></div>';
+    }).join('');
+    el.home.innerHTML = '<h2>アドベンチャーモード <small>最初の画面の「アドベンチャーモード」で進む順番。▲▼ で入れ替えると、このブラウザに覚える（共有はしない）</small></h2>' +
+      '<section class="home-sec"><h3>順番 <small>' + esc(changed ? '入れ替えた順' : 'はじめの順（adventure/map.js の COURSE）') + '。最後のあとは「ここまで」</small></h3>' +
+      '<div class="home-rows">' + rows + '</div></section>' +
+      '<div class="home-list">' +
+        '<button type="button" class="primary home-new" data-advc-play="1">この順で遊ぶ</button>' +
+        '<button type="button" class="home-new" data-advc-reset="1"' + (changed ? '' : ' disabled') + '>はじめの順に戻す</button>' +
+        '<button type="button" class="home-new" data-advc-back="1">一覧に戻る</button>' +
+      '</div>';
+  }
+  function advCourseAction(b) {
+    if (b.hasAttribute('data-advc-mv')) {
+      var steps = advCourse(), from = Number(b.getAttribute('data-advc-mv')), to = Number(b.getAttribute('data-to'));
+      if (to < 0 || to >= steps.length) return;
+      var st = steps.splice(from, 1)[0]; steps.splice(to, 0, st);
+      advOrderSet(steps); renderAdvCourse(); return;
+    }
+    if (b.hasAttribute('data-advc-reset')) {
+      try { window.localStorage.removeItem(window.ADV_MAP.COURSE_KEY); } catch (e) { /* 覚えていなければ、そのまま */ }
+      renderAdvCourse(); return;
+    }
+    if (b.hasAttribute('data-advc-play')) { window.location.href = 'adventure.html'; return; }
+    if (b.hasAttribute('data-advc-back')) { app.homeView = 'list'; renderHome(); }
   }
   // ---------------------------------------------------------------
   // 設定の画面（開発モード。オーナー 11/03。archive/仕様と調査/IMPROVE_設定.md）: 画面の主な色（RGB）と、名前（自然・マップの字・魔法・シナジー）。
@@ -4324,6 +4512,7 @@
   function renderHome() {
     if (EXHIBIT) { renderExhibitHome(app.homeView); return; }
     if (app.homeView === 'lineup') { renderLineup(); return; }
+    if (app.homeView === 'adventure') { renderAdvCourse(); return; }
     if (app.homeView === 'settings') { renderSettings(); return; }
     if (app.homeView === 'chars') { renderChars(); return; }
     if (app.homeView === 'plays') { renderPlays(); return; }
@@ -4367,6 +4556,7 @@
       '<button type="button" class="home-new" data-import="1" title="ステージのファイル（.json）を選ぶと、自分のステージに入る（ネットには出ない）">ファイルから読む</button>' +
       '<input type="file" accept=".json,application/json" hidden data-import-file="1">' +
       '<button type="button" class="home-new" data-lineup="1"' + (app.shared.ok ? '' : ' disabled title="' + esc(app.shared.why || '読み込み中…') + '"') + '>展示の並び</button>' +
+      (window.ADV_MAP ? '<button type="button" class="home-new" data-advc="1" title="外の地図と区画のステージを進む順番">アドベンチャーモード</button>' : '') +
       '<button type="button" class="home-new" data-settings="1">設定</button>' +
       '<button type="button" class="home-new" data-chars="1" title="会話に出す人と、盤面に立てる絵">キャラ</button>' +
       '<button type="button" class="home-new" data-plays="1" title="' + esc(pt('homeBtnTitle')) + '">' + esc(pt('homeBtn')) + '</button></div>' +
@@ -4664,12 +4854,14 @@
     if (EXHIBIT) {   // 展示モードの最初の画面・ありがとう！・選んで遊ぶ
       var ex = b.getAttribute('data-ex'), play = b.getAttribute('data-open');   // 選んで遊ぶ: 行のタイトル（開発の一覧と同じ data-open）
       if (ex === 'start') exhibitPlay('start', exhibitLists().start, 0);
+      else if (ex === 'adventure') window.location.href = 'adventure.html';   // アドベンチャーモード（外の地図と区画を順番に。オーナー 12/04）
       else if (ex) exhibitScreen(ex);
       else if (play) exhibitPlay('pick', [play], 0);
       return;
     }
     if (b.hasAttribute('data-mv')) { moveAction(b); return; }   // ▲▼（一覧でも、展示の並びでも同じ部品）
     if (app.homeView === 'lineup') { lineupAction(b); return; }
+    if (app.homeView === 'adventure') { advCourseAction(b); return; }
     if (app.homeView === 'settings') { settingsAction(b); return; }
     if (app.homeView === 'chars') { charsAction(b); return; }
     if (app.homeView === 'plays') { playsAction(b); return; }
@@ -4677,6 +4869,7 @@
     if (b.hasAttribute('data-chars')) { openChars(); return; }
     if (b.hasAttribute('data-plays')) { app.homeView = 'plays'; renderPlays(); fetchShared().then(function () { if (app.home && app.homeView === 'plays') renderPlays(); }); return; }
     if (b.hasAttribute('data-lineup')) { app.homeView = 'lineup'; renderLineup(); return; }
+    if (b.hasAttribute('data-advc')) { app.homeView = 'adventure'; renderAdvCourse(); return; }
     if (b.hasAttribute('data-filter')) {
       app.homeFilter = b.getAttribute('data-filter');
       try { window.localStorage.setItem(FILTER_KEY, app.homeFilter); } catch (er) { /* 覚えられなくても絞れる */ }
@@ -4702,8 +4895,10 @@
   el.btnHome.addEventListener('click', goHome);
   if (el.btnSavePlay) el.btnSavePlay.addEventListener('click', savePlay);
   // 展示モードの左上「⌂ タイトル」: 確かめてから最初の画面へ（遊んでいたステージは続きから戻れない。オーナー 10/31）
+  if (ADV) el.btnTitle.textContent = '⌂ 外へ戻る';
   el.btnTitle.addEventListener('click', function () {
     el.btnTitle.blur();
+    if (ADV) { choose('外へ戻りますか？（このステージはクリアになりません）', [['外へ戻る', function () { advReturn('leave'); }]]); return; }
     choose(ui('exTitleAsk', 'タイトルに戻りますか？'), [[ui('exTitleGo', 'タイトルに戻る'), function () { exhibitScreen('title'); }]]);
   });
 
@@ -4789,6 +4984,11 @@
     app.resetPoint = R.clone(app.state);
     showHome(true, 'title');
     render();
+    // 外から来た: 共有の置き場所を読んでから（チュートリアルとみんなのステージの中身が決まってから）、そのステージを開く
+    if (ADV) fetchShared().then(function () {
+      if (refOk(ADV.stage)) exhibitPlay('adventure', [ADV.stage], 0);
+      else { window.alert('このステージが見つかりません: ' + ADV.stage + '\n外へ戻ります。'); advReturn('leave'); }
+    });
   } else {
     migrateOldStages();   // 段0: 前の作りかけ・前の保存を、自分のステージに一度だけ移す
     stampOwnUids();       // 背番号のない前からの自分のステージに、背番号を付ける（プレイ集の記録が指す番号）

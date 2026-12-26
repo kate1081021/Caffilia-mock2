@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>カフィーリア 外（アドベンチャー）</title>
+  <link rel="stylesheet" href="adventure/adventure.css">
+</head>
+<body>
+  <!-- 外（アドベンチャー）: 風の使い方と「風×火」を自分で見つける。区画（index.html）とは別のページ。世界のルールは game/rules.js をそのまま使う -->
+  <canvas id="view"></canvas>
+  <button id="gear" type="button" title="外の設定（Esc）">⚙</button>
+  <div id="keys">移動 ←↑↓→ / WASD　向きだけ Shift＋向き　撃つ Space　仲間 Tab / Q</div>
+  <pre id="log" hidden></pre>
+
+  <div id="end" hidden>
+    <div class="card">
+      <div class="big">ここまで</div>
+      <div class="kills">たおした数 × <span id="end-kills">0</span></div>
+      <button id="again" type="button">もう一度（はじめから）</button>
+      <button id="to-title" type="button">最初の画面へ</button>
+    </div>
+  </div>
+
+  <aside id="panel" hidden>
+    <header>
+      <b>外の設定</b>
+      <button id="panel-close" type="button" title="閉じる（Esc）">×</button>
+    </header>
+    <p class="lead">このページだけの設定です（区画の設定とは別）。このブラウザに覚えます。</p>
+    <div id="panel-body"></div>
+    <footer>
+      <button id="restart" type="button">最初から</button>
+      <button id="reset" type="button">はじめの値に戻す</button>
+      <button id="export" type="button">書き出す</button>
+      <textarea id="export-box" hidden readonly></textarea>
+    </footer>
+  </aside>
+
+  <script src="game/balance.js"></script>
+  <script src="game/texts.js"></script>
+  <script src="game/rules.js"></script>
+  <script src="adventure/settings.js"></script>
+  <script src="adventure/map.js"></script>
+  <script src="adventure/world.js"></script>
+  <script src="adventure/game.js"></script>
+</body>
+</html>
