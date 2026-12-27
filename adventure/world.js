@@ -6,6 +6,8 @@
  *   ここで書くのは外の戦闘（リアルタイムの移動・次に撃てるまでの間・スライムの動き・倒れたら立ち直る）。
  *   仲間は W.party（1人1魔法。地図の party で決まる）。地図の上に出ているのは W.active 番目の1人だけで、切り替えると同じ場所に次の仲間が出る。
  *   入口（地図の 1〜9）に入ろうとすると W.enter が立つ。区画へ行くときは save で今の外を控え、戻ったら back で続きから（クリアなら after へ）。
+ *   仕掛け（地図の x・y・z。W.spots）: 穴をふさぐ岩・枯れ草が、魔法の結果としてなくなると穴が開き、W.encounter が立つ（画面がその場でステージに突入する。オーナー 12/26）。
+ *     岩も枯れ草もルールの岩・草むらそのもの。「どの魔法を当てたか」は見ない。ふさいでいるものがなくなったかだけを見る。戻ったら settle。
  *
  *   W.s は今の盤面（ルールの状態）。ルールの関数は受け取った状態を書き換えず、新しい状態を返す。
  *   起きたことは W.out に { t, kind, events, before } で積む（画面が見せ方に使い、読んだら空にする）。
@@ -16,6 +18,7 @@
   var NODE = typeof module !== 'undefined' && module.exports;
   var R = NODE ? require('../game/rules.js') : root.Rules;
   var M = NODE ? require('./map.js') : root.ADV_MAP;
+  var ST = NODE ? require('./stages.js') : root.ADV_STAGES;
   var DIRS = R.DIRS, DIR_ORDER = R.DIR_ORDER;
   var HOT = { fire: true, smallfire: true, firewhirl: true };   // スライムが避けるマス（avoidFire）
 
@@ -39,7 +42,7 @@
     s.enemyActs = false;     // 敵の手番はない（スライムはこのファイルが動かす）
     s.conditions = [];       // 勝ち負けで止まらない
     s.counters = {};
-    var start = null, checks = [], goal = [], doors = [];
+    var start = null, checks = [], goal = [], doors = [], spots = [];
     var slimes = [], foes = [], rocks = [];
     var FOE = { b: 'guard', H: 'hard', K: 'boss' };
     for (var y = 0; y < h; y++) {
@@ -52,22 +55,33 @@
         else if (ch === 'S' || ch === 's') slimes.push({ x: x, y: y, guard: ch === 's' });
         else if (FOE[ch]) foes.push({ x: x, y: y, role: FOE[ch] });
         else if (ch === 'o') rocks.push([x, y]);
+        else if (/[xyz]/.test(ch) && (map.spots || {})[ch]) {
+          spots.push({ ch: ch, x: x, y: y, def: map.spots[ch], open: false });
+          if (map.spots[ch].cover === 'grass') s.tiles[s.tiles.length - 1] = 'thicket';
+          else rocks.push([x, y]);
+        }
         else if (/[1-9]/.test(ch)) doors.push({ ch: ch, x: x, y: y, def: (map.doors || {})[ch] || {} });
       }
     }
     if (!start) start = [0, 0];
     var W = {
       s: s, map: map, mapId: map.id, w: w, h: h, t: 0,
-      start: start, checks: checks, goal: goal, doors: doors, checkpoint: start.slice(),
+      start: start, checks: checks, goal: goal, doors: doors, spots: spots, encounter: null, checkpoint: start.slice(),
       party: [], active: 0, unitId: null,   // 仲間（1人1魔法）。地図の上に出ているのは active の1人だけ
       pl: {},                 // 味方ごとの外の動き { moveT, shotT, hurtT }
       mob: {},                // スライムごとの外の動き { move, atk, aware, guard }
       clock: { acc: {}, age: {} },
       out: [], kills: opts.kills || 0, falls: opts.falls || 0, done: false, enter: null,
       step: typeof opts.step === 'number' ? opts.step : -1,
-      cleared: opts.cleared || {},   // クリアした入口（'地図の id:入口の文字'）
+      cleared: opts.cleared || {},   // クリアした入口と仕掛け（'地図の id:文字'）
       S: S
     };
+    // まとめの場所（G の先。stages.js の cut の四角に G がある）: 始まるまでは眺めるだけの景色。燃え移りが先に進まないよう、炎は絵だけにする
+    W.scene = sceneOf(map, goal);
+    if (W.scene) for (var sy = 0; sy < W.scene.h; sy++) for (var sx = 0; sx < W.scene.w; sx++) {
+      var si = (W.scene.y + sy) * w + W.scene.x + sx;
+      if (HOT[s.tiles[si]]) s.tiles[si] = 'empty';
+    }
     var magics = map.party && map.party.length ? map.party : ['wind'];
     W.party = magics.map(function (m) {
       var old = (opts.party || []).filter(function (p) { return p.magic === m; })[0];
@@ -93,8 +107,87 @@
       e.name = FOE_NAME[c.role];
       e.adv = { kind: 'foe', role: c.role, still: c.role !== 'boss' };   // 強い敵だけ歩く（追ってくる）
     });
+    // クリアした仕掛けのある地図にまた来た: ふさぎはもうない
+    spots.forEach(function (p) {
+      if (!W.cleared[doorKey(W, p)]) return;
+      p.open = true;
+      s.tiles[p.y * w + p.x] = 'empty';
+      rocks = rocks.filter(function (c) { return c[0] !== p.x || c[1] !== p.y; });
+      checks.push([p.x, p.y]);
+    });
     rocks.forEach(function (c) { R.addObject(s, 'rock', c[0], c[1]); });
     return W;
+  }
+  // G が入っている切り取りの四角（なければ null）: { x, y, w, h, stage }
+  function sceneOf(map, goal) {
+    var hit = null;
+    Object.keys(ST.LIST).forEach(function (id) {
+      var c = ST.LIST[id].cut, r = ST.LIST[id].def.rows;
+      if (c && c.map === map.id && goal.some(function (p) { return p[0] >= c.x && p[0] < c.x + r[0].length && p[1] >= c.y && p[1] < c.y + r.length; }))
+        hit = { x: c.x, y: c.y, w: r[0].length, h: r.length, stage: 'adv:' + id };
+    });
+    return hit;
+  }
+  // 順番の次のステージを、今の外の上で始める（まとめ）。step: 順番の何番目か
+  function goalEncounter(W, stage, step) {
+    var u = lead(W);
+    syncParty(W);
+    W.done = false;
+    W.encounter = { ch: 'G', goal: true, step: step, x: u ? u.x : W.start[0], y: u ? u.y : W.start[1], stage: stage, first: true };
+  }
+  // ---- 仕掛け
+  function spotAt(W, x, y) { return W.spots.filter(function (p) { return p.x === x && p.y === y; })[0] || null; }
+  function spotDone(W, p) { return !!W.cleared[doorKey(W, p)]; }
+  // 穴がふさがっているか（岩が乗っている・枯れ草が残っている）
+  function covered(W, p) {
+    if (p.def.cover === 'grass') return R.getTile(W.s, p.x, p.y) === 'thicket';
+    var u = R.unitAt(W.s, p.x, p.y);
+    return !!(u && u.kind === 'rock');
+  }
+  // 口を開けている穴（まだクリアしていない）。敵も味方も上を歩けない
+  function holeAt(W, x, y) { var p = spotAt(W, x, y); return p && p.open && !spotDone(W, p) && !covered(W, p) ? p : null; }
+  function encounter(W, p, first) {
+    if (W.encounter) return;
+    syncParty(W);
+    p.open = true;
+    W.encounter = { ch: p.ch, x: p.x, y: p.y, cover: p.def.cover, stage: p.def.stage, first: !!first };
+  }
+  // ふさいでいるものがなくなった仕掛けがあれば、突入
+  function watchSpots(W) {
+    W.spots.forEach(function (p) { if (!p.open && !covered(W, p)) encounter(W, p, true); });
+  }
+  // ステージから外へ戻る。clear: 穴は静まり、立ち直る場所になる。仲間はみんな元気に／やめた: 穴は開いたまま（また撃つか、歩いて入れば突入）
+  function settle(W, S, result) {
+    var en = W.encounter; if (!en) return;
+    if (en.goal) {   // まとめ: クリアしたら画面が順番の次へ進める。やめたら G の1歩手前（もう一度踏めば始まる）
+      W.encounter = null;
+      var g = lead(W), b = g && DIR_ORDER.map(function (d) { return [g.x + DIRS[d].dx, g.y + DIRS[d].dy]; }).filter(function (c) {
+        return canWalk(W, c[0], c[1]) && !(W.scene && c[0] >= W.scene.x && c[0] < W.scene.x + W.scene.w && c[1] >= W.scene.y && c[1] < W.scene.y + W.scene.h); })[0];
+      if (g) pl(W, g.id).hurtT = 0;
+      if (result !== 'clear' && b) { g.x = b[0]; g.y = b[1]; }
+      return;
+    }
+    var p = W.spots.filter(function (o) { return o.ch === en.ch; })[0];
+    W.encounter = null;
+    if (R.getTile(W.s, p.x, p.y) !== 'empty') W.s.tiles[p.y * W.w + p.x] = 'empty';   // 燃えた草は、穴に落ちてなくなる
+    var u = lead(W);
+    if (u) pl(W, u.id).hurtT = 0;   // 戻ってすぐ体当たりを受けないように
+    if (result !== 'clear') return;
+    W.cleared[doorKey(W, p)] = true;
+    W.checks.push([p.x, p.y]);
+    W.checkpoint = [p.x, p.y];
+    W.party.forEach(function (m) { m.hp = S.player.hp; m.burn = 0; });
+    if (u) { u.hp = u.maxHp; u.burn = 0; }
+    emit(W, 'spot', [{ type: 'spotClear', cells: [[p.x, p.y]], text: '穴が静まった' }]);
+  }
+  // 見つけてクリアした仕掛けの数（ここまでの札に出す）。maps: 数える地図の id
+  function found(W, maps) {
+    var all = 0, n = 0;
+    M.MAPS.forEach(function (m) {
+      if (maps.indexOf(m.id) < 0) return;
+      Object.keys(m.spots || {}).forEach(function (ch) { all++; if (W.cleared[m.id + ':' + ch]) n++; });
+    });
+    return { n: n, all: all };
   }
   function doorAt(W, x, y) { return W.doors.filter(function (d) { return d.x === x && d.y === y; })[0] || null; }
   function doorKey(W, d) { return W.mapId + ':' + d.ch; }
@@ -158,7 +251,7 @@
       for (var dy = -r; dy <= r && !best; dy++) for (var dx = -r; dx <= r && !best; dx++) {
         var x = c[0] + dx, y = c[1] + dy;
         if (Math.abs(dx) + Math.abs(dy) !== r || !R.inBounds(W.s, x, y)) continue;
-        if (R.isPassable(R.getTile(W.s, x, y)) && !HOT[R.getTile(W.s, x, y)] && !R.unitAt(W.s, x, y) && !doorAt(W, x, y)) best = [x, y];
+        if (R.isPassable(R.getTile(W.s, x, y)) && !HOT[R.getTile(W.s, x, y)] && !R.unitAt(W.s, x, y) && !doorAt(W, x, y) && !holeAt(W, x, y)) best = [x, y];
       }
     }
     return best || c;
@@ -183,7 +276,7 @@
 
   // ---- 動く・向く・撃つ（操作している味方）
   function canWalk(W, x, y) {
-    return R.inBounds(W.s, x, y) && R.isPassable(R.getTile(W.s, x, y)) && !R.unitAt(W.s, x, y);
+    return R.inBounds(W.s, x, y) && R.isPassable(R.getTile(W.s, x, y)) && !R.unitAt(W.s, x, y) && !holeAt(W, x, y);
   }
   // 入口に入ろうとしたら、そこへは進まずに W.enter を立てる（画面が区画へ行く・ほかの地図へ移る）
   function walk(W, S, dir, turnOnly) {
@@ -192,6 +285,8 @@
     u.facing = dir;
     if (turnOnly || p.moveT < S.player.stepSec) return false;
     var x = u.x + DIRS[dir].dx, y = u.y + DIRS[dir].dy;
+    var hole = holeAt(W, x, y);
+    if (hole) { p.moveT = 0; encounter(W, hole, false); return false; }   // 開いた穴に入る: もう一度突入
     if (!canWalk(W, x, y)) return false;
     var d = doorAt(W, x, y);
     if (d) {
@@ -217,7 +312,11 @@
     var r = R.act(W.s, u.id, { dir: u.facing });
     if (!r.ok) return false;
     p.shotT = 0;
+    // 開いた穴に魔法が届いた: もう一度突入
+    var cast = r.events.filter(function (e) { return e.type === 'cast'; })[0];
+    var hit = cast && cast.cells.map(function (c) { return holeAt(W, c[0], c[1]); }).filter(Boolean)[0];
     take(W, r, 'shot', before);
+    if (hit) encounter(W, hit, false);
     var u2 = R.findUnit(W.s, u.id); if (u2) u2.acted = false;
     return true;
   }
@@ -227,7 +326,8 @@
   function save(W) {
     syncParty(W);
     return JSON.parse(JSON.stringify({ mapId: W.mapId, s: W.s, checkpoint: W.checkpoint, party: W.party, active: W.active, unitId: W.unitId,
-      cleared: W.cleared, kills: W.kills, falls: W.falls, step: W.step }));
+      cleared: W.cleared, kills: W.kills, falls: W.falls, step: W.step,
+      open: W.spots.filter(function (p) { return p.open; }).map(function (p) { return p.ch; }) }));
   }
   function load(S, data) {
     var map = M.find(data && data.mapId);
@@ -236,6 +336,10 @@
     W.s = data.s; W.checkpoint = data.checkpoint; W.party = data.party; W.active = data.active; W.unitId = data.unitId;
     W.cleared = data.cleared || {}; W.kills = data.kills || 0; W.falls = data.falls || 0;
     W.step = typeof data.step === 'number' ? data.step : -1;
+    W.spots.forEach(function (p) {
+      p.open = (data.open || []).indexOf(p.ch) >= 0;
+      if (spotDone(W, p)) W.checks.push([p.x, p.y]);
+    });
     if (!lead(W)) revive(W, S);
     return W;
   }
@@ -404,11 +508,11 @@
   }
 
   // 1こま進める。input: { dir: 押している向き（なければ null）, turnOnly: 向きだけ変える, shoot: 撃つを押した, swap: 仲間を切り替える }
-  //   入口に入ろうとした（W.enter）・外の終わり（W.done）のあとは止まる（画面が先へ進める）
+  //   入口に入ろうとした（W.enter）・外の終わり（W.done）・仕掛けが開いた（W.encounter）のあとは止まる（画面が先へ進める）
   function update(W, S, dt, input) {
     W.S = S;
     R.BALANCE.breezeStays = !!(S.wind && S.wind.leave);
-    if (W.done || W.enter) return;
+    if (W.done || W.enter || W.encounter) return;
     W.t += dt;
     Object.keys(W.pl).forEach(function (id) { var p = W.pl[id]; p.moveT += dt; p.shotT += dt; p.hurtT += dt; });
     input = input || {};
@@ -416,11 +520,14 @@
     else { var u = lead(W); if (u) pl(W, u.id).moveT = Math.max(pl(W, u.id).moveT, S.player.stepSec); }   // 離したら、次に押したときすぐ歩ける
     if (input.swap) switchMember(W, S, 1);
     if (input.shoot) shoot(W, S);
+    watchSpots(W);
+    if (W.encounter) return;
     slimes(W, S, dt);
     clock(W, S, dt);
+    watchSpots(W);   // 時間で燃え移ったときも同じ
   }
 
-  var api = { build: build, update: update, take: take, lead: lead, walk: walk, shoot: shoot, switchMember: switchMember, save: save, load: load, travel: travel, back: back, stepAt: stepAt, nextStep: nextStep, backStep: backStep, syncParty: syncParty, doorAt: doorAt, clock: clock, slimes: slimes, distField: distField, HOT: HOT };
+  var api = { build: build, update: update, take: take, lead: lead, walk: walk, shoot: shoot, switchMember: switchMember, save: save, load: load, travel: travel, back: back, stepAt: stepAt, nextStep: nextStep, backStep: backStep, syncParty: syncParty, doorAt: doorAt, holeAt: holeAt, covered: covered, spotDone: spotDone, settle: settle, goalEncounter: goalEncounter, found: found, clock: clock, slimes: slimes, distField: distField, HOT: HOT };
   if (NODE) module.exports = api;
   else root.ADV_WORLD = api;
 })(this);

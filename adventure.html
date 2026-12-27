@@ -13,10 +13,14 @@
   <div id="keys">移動 ←↑↓→ / WASD　向きだけ Shift＋向き　撃つ Space　仲間 Tab / Q</div>
   <pre id="log" hidden></pre>
 
+  <!-- 仕掛けから突入したステージ（区画のページ）を開く窓。中身は game.js が入れる -->
+  <div id="battle" hidden></div>
+
   <div id="end" hidden>
     <div class="card">
       <div class="big">ここまで</div>
       <div class="kills">たおした数 × <span id="end-kills">0</span></div>
+      <div class="found">見つけた穴 <span id="end-found">0 / 0</span></div>
       <button id="again" type="button">もう一度（はじめから）</button>
       <button id="to-title" type="button">最初の画面へ</button>
     </div>
@@ -42,6 +46,8 @@
   <script src="game/rules.js"></script>
   <script src="adventure/settings.js"></script>
   <script src="adventure/map.js"></script>
+  <script src="adventure/stages.js"></script>
+  <script src="adventure/look.js"></script>
   <script src="adventure/world.js"></script>
   <script src="adventure/game.js"></script>
 </body>

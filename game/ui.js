@@ -51,7 +51,21 @@
       return EXHIBIT && st ? { stage: st, back: back } : null;
     } catch (e) { return null; }
   })();
-  function advReturn(result) { window.location.href = ADV.back + '?result=' + result; }
+  // 外の仕掛けから突入したとき（オーナー 12/26）: 外のページの中の窓（iframe）で開く（&embed=1）。ページは移らず、始まり・終わりを外へ知らせる
+  //   仕掛けのステージ（adv:<id>。adventure/stages.js）は、外と同じ姿・同じ色で出す（html.adv-in。style.css）
+  var ADV_IN = ADV && window.ADV_STAGES ? window.ADV_STAGES.find(ADV.stage) : null;
+  var ADV_EMBED = !!ADV && window.parent !== window && /[?&]embed=1\b/.test(window.location.search || '');
+  if (ADV_IN) document.documentElement.classList.add('adv-in');
+  // file:// では送り先の origin を書けないので '*'（中身は「始まった・クリア・やめた」だけ。受け手は、自分の窓から来たものだけを聞く）
+  function advTell(what) {
+    var m = { caffilia: 'adventure', what: what };
+    if (what === 'ready' && ADV_IN) { var b = document.getElementById('board').getBoundingClientRect(); m.board = { x: b.left, y: b.top, w: b.width, h: b.height }; }   // 外が、切り取った四角をこの場所へ重ねる
+    window.parent.postMessage(m, '*');
+  }
+  function advReturn(result) {
+    if (ADV_EMBED) { if (!advReturn.done) { advReturn.done = true; advTell(result); } return; }
+    window.location.href = ADV.back + '?result=' + result;
+  }
 
   // 展示ステージ③（s.ex）: 画面の見せ方（ミッション）
   function exOf(st) { st = st || app.state; return (st && st.ex) || null; }
@@ -1457,6 +1471,7 @@
     var st = app.state;
     el.turnLabel.textContent = 'ターン ' + st.turn;
     var test = testing();
+    if (ADV_IN) document.documentElement.classList.toggle('adv-won', st.result === 'win' && !app.busy);   // 外から突入: 勝ったら魔法使いが跳ねる
     var mode = app.editMode ? 'エディット中' : app.busy ? '処理中…' : st.result === 'win' ? '勝利' : st.result === 'lose' ? '敗北' : test ? 'テストプレイ中' : 'プレイ中';
     el.modeLabel.textContent = mode;
     el.modeLabel.className = 'pill mode' + (app.editMode ? ' edit' : app.busy ? ' busy' : test ? ' test' : '');
@@ -1582,8 +1597,9 @@
     var st = probeUrl(src);
     return st === 'ok' ? src : st === 'wait' ? null : undefined;
   }
-  function unitImg(u) {
+  function unitImg(u, facing) {
     if (viewNow() !== 'depth') return null;
+    if (ADV_IN && window.ADV_LOOK) { var al = window.ADV_LOOK.url(u, ADV_IN.look, facing); if (al) return al; }   // 外から突入: 外で見た姿のまま
     var ci = castImg(u);
     if (ci !== undefined) return ci;
     var names = imgNames(u);
@@ -1646,7 +1662,7 @@
     if (u.exBoss) cls.push('boss');
     if (u.side === 'enemy' && u.stand === 'boss') name = 'ボス';            // 展示ステージ③
     if (u.side === 'enemy' && u.stand === 'float') name = '取り巻き<small>' + esc(u.letter) + '</small>';
-    var img = unitImg(u);
+    var img = unitImg(u, facing);
     if (img) cls.push('has-img');
     var h = '<div class="' + cls.join(' ') + '" data-id="' + u.id + '" style="--rot:' + DIR_ROT[facing] + 'deg' + (u.size > 1 ? ';--sz:' + u.size : '') + '">' +
       '<span class="u-shadow"></span>' + (u.npc ? '<span class="u-nomove" title="構える味方は動かせない"></span>' : '') + (img ? '<img class="u-img" src="' + img + '" alt="">' : '') +
@@ -2233,7 +2249,7 @@
     el.roster.innerHTML = al.length || npcs.length
       ? al.map(function (a) { return icon(a, (a.id === app.sel ? ' selected' : '') + (a.acted && !(simul() && a.stance) ? ' acted' : '')); }).join('') +   // 【一斉】薄いのは待機の味方だけ
         npcs.map(function (a) { return icon(a, ' npc'); }).join('')
-      : '<p class="muted">味方がいません（エディットで置けます）</p>';
+      : '<p class="muted">' + (ADV_IN ? '倒れてしまった' : '味方がいません（エディットで置けます）') + '</p>';
 
     renderOrderPanel(fa);
 
@@ -2262,7 +2278,7 @@
         (plans[e.id] ? '<span class="plan">' + esc(planText(plans[e.id], st)) + '</span>' : '') + '</div>';
     }).join('');
     html += '<p class="note' + (st.enemyActs ? ' x-more' : '') + '">' + (st.enemyActs ? '敵は行動する' : '確認用: 敵は動かない') + '設定（エディットで切り替え）</p>';   // いつもと違う（何もしない）ときだけ出したまま
-    el.enemyList.innerHTML = en.length ? html : '<p class="muted">敵がいません（エディットで置けます）</p>';
+    el.enemyList.innerHTML = en.length ? html : '<p class="muted">' + (ADV_IN ? 'もういない' : '敵がいません（エディットで置けます）') + '</p>';
 
     renderActPanel();
   }
@@ -2272,7 +2288,8 @@
     if (!el.orderPanel) return;
     var st = app.state;
     // 展示モードでも出す（オーナー 11/03。前は展示では出さず、順番は「魔法」を押した順だった 10/31）
-    if (!simul() || app.editMode) { el.orderPanel.hidden = true; el.orderPanel.innerHTML = ''; return; }
+    //   外から突入したステージで味方が1人なら、並べる順番がないので出さない（12/26）
+    if (!simul() || app.editMode || (ADV_IN && R.alliesOf(st).length <= 1)) { el.orderPanel.hidden = true; el.orderPanel.innerHTML = ''; return; }
     // 予告（fa）の並び ＝ 盤面の番号と同じ。選んでいる味方の、まだ確定していない構えも入る
     var list = (fa ? fa.allies : []).map(function (p) { return { p: p, a: R.findUnit(st, p.id) }; }).filter(function (x) { return x.a; });
     var mine = R.stanceList(st).filter(function (a) { return !a.npc; }).map(function (a) { return a.id; });
@@ -3194,8 +3211,16 @@
   function refKind(ref) { return String(ref).slice(0, String(ref).indexOf(':')); }
   function refId(ref) { return String(ref).slice(String(ref).indexOf(':') + 1); }
   // 並びの1つが、今あるステージか（みんなのステージが読めないときは見つからない）
+  // 外の仕掛けのステージの盤面。既存のチュートリアルを使うもの（from）は、今の中身（置き場所か控え）を優先し、なければ手元の写し。出さない文字だけ外に合わせる
+  function advDef(as) {
+    var t = as.from && isTutId(as.from) ? SIO.clone(R.findPreset(as.from)) : null;
+    if (!t || !SIO.build(R, t).ok) return as.def;
+    t.quiet = as.def.quiet;
+    return t;
+  }
   function refOk(ref) {
     if (refKind(ref) === 'tut') return isTutId(refId(ref));
+    if (refKind(ref) === 'adv') { var as = window.ADV_STAGES && window.ADV_STAGES.find(ref); return !!(as && SIO.build(R, advDef(as)).ok); }
     var rec = refKind(ref) === 'all' ? app.shared.stages[refId(ref)] : null;
     return !!(rec && SIO.build(R, rec.def).ok);
   }
@@ -3203,6 +3228,13 @@
   function inLineup(ref) { var v = lineupGet(); return v.start.indexOf(ref) >= 0 || v.pick.indexOf(ref) >= 0; }
   // 並びの1つを読む。みんなのステージは、チュートリアルと同じ道で読む（R.PRESETS に足して loadScenario）
   function loadRef(ref) {
+    if (refKind(ref) === 'adv') {   // 外の仕掛けのステージ（adventure/stages.js）。みんなのステージと同じ道で読む
+      var as = window.ADV_STAGES.find(ref), def = SIO.clone(advDef(as));
+      def.id = ref; def.custom = true; def.tutorial = true;
+      registerStage(def, fillTexts(as.texts, def.name));
+      loadScenario(ref);
+      return;
+    }
     loadScenario(refKind(ref) === 'tut' ? refId(ref) : registerShared(refId(ref)));
   }
 
@@ -4915,6 +4947,8 @@
       return;
     }
     var k = e.key;
+    // 外から突入したステージ: 外と同じキーのまま続けられるように、Space も魔法（Enter と同じ）
+    if (ADV_IN && k === ' ') k = 'Enter';
     if (app.busy) {
       if (k !== 'Shift') { e.preventDefault(); skipPlayback(); }
       return;
@@ -4937,7 +4971,13 @@
       if (a && canControl()) select(a.id);
       return;
     }
-    if (KEY_DIR[k]) { e.preventDefault(); setDir(KEY_DIR[k]); return; }
+    if (KEY_DIR[k]) {
+      e.preventDefault();
+      // 外から突入したステージ: 動かせる味方が1人なら、向きのキーだけでその人を選ぶ
+      if (ADV_IN && !selUnit() && canControl()) { var only = R.controllableOf(app.state); if (only.length === 1) select(only[0].id); }
+      setDir(KEY_DIR[k]);
+      return;
+    }
     if (k === 'Enter') { e.preventDefault(); if (!advance()) doAct(true); return; }
     if (k === 'Escape') {
       var u = selUnit();
@@ -4985,9 +5025,11 @@
     showHome(true, 'title');
     render();
     // 外から来た: 共有の置き場所を読んでから（チュートリアルとみんなのステージの中身が決まってから）、そのステージを開く
-    if (ADV) fetchShared().then(function () {
+    //   仕掛けのステージ（adv:）は手元にあるので、置き場所の答えを長くは待たない（色と名前の設定が間に合えば、それも当たる）
+    if (ADV) (ADV_IN ? Promise.race([fetchShared(), new Promise(function (go) { setTimeout(go, 700); })]) : fetchShared()).then(function () {
       if (refOk(ADV.stage)) exhibitPlay('adventure', [ADV.stage], 0);
-      else { window.alert('このステージが見つかりません: ' + ADV.stage + '\n外へ戻ります。'); advReturn('leave'); }
+      else { if (ADV_EMBED) advTell('ready'); window.alert('このステージが見つかりません: ' + ADV.stage + '\n外へ戻ります。'); advReturn('leave'); return; }
+      if (ADV_EMBED) setTimeout(function () { advTell('ready'); }, 120);   // 盤面が描けてから、外が幕を開ける。requestAnimationFrame は、見えていない窓では来ないことがある（file://）ので使わない
     });
   } else {
     migrateOldStages();   // 段0: 前の作りかけ・前の保存を、自分のステージに一度だけ移す
@@ -4997,5 +5039,10 @@
     showHome(true);
     render();
   }
-  if (!(function () { try { return window.localStorage.getItem(HOWTO_KEY); } catch (e) { return null; } })()) setHowto(true);
+  if (!(function () { try { return window.localStorage.getItem(HOWTO_KEY); } catch (e) { return null; } })()) {
+    if (ADV_EMBED) window.addEventListener('message', function (e) {   // 外から突入: 幕が開いて、盤面を見せてから
+      if (e.source === window.parent && e.data && e.data.caffilia === 'adventure' && e.data.what === 'opened') setTimeout(function () { setHowto(true); }, 900);
+    });
+    else setHowto(true);
+  }
 })();
