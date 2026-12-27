@@ -57,7 +57,11 @@
   var ADV_EMBED = !!ADV && window.parent !== window && /[?&]embed=1\b/.test(window.location.search || '');
   if (ADV_IN) document.documentElement.classList.add('adv-in');
   // file:// では送り先の origin を書けないので '*'（中身は「始まった・クリア・やめた」だけ。受け手は、自分の窓から来たものだけを聞く）
-  function advTell(what) { window.parent.postMessage({ caffilia: 'adventure', what: what }, '*'); }
+  function advTell(what) {
+    var m = { caffilia: 'adventure', what: what };
+    if (what === 'ready' && ADV_IN) { var b = document.getElementById('board').getBoundingClientRect(); m.board = { x: b.left, y: b.top, w: b.width, h: b.height }; }   // 外が、切り取った四角をこの場所へ重ねる
+    window.parent.postMessage(m, '*');
+  }
   function advReturn(result) {
     if (ADV_EMBED) { if (!advReturn.done) { advReturn.done = true; advTell(result); } return; }
     window.location.href = ADV.back + '?result=' + result;

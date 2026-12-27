@@ -329,6 +329,13 @@
     if (sp) { drawSpot(sp, tile, px, py, c); if (tile === 'thicket') return; }
     var t = ft, h = hash(x, y);
     if (tile === 'empty') return;
+    if (tile === 'thicket') {   // 草むら: 区画と同じ、丸い茂み
+      [[0.24, 0.62, 0.2], [0.76, 0.62, 0.2], [0.5, 0.52, 0.24], [0.34, 0.8, 0.2], [0.68, 0.8, 0.2]].forEach(function (b, i) {
+        g.fillStyle = i % 2 ? '#a9cc84' : '#c3dea3';
+        g.beginPath(); g.ellipse(px + c * (b[0] + 0.012 * Math.sin(t * 1.6 + h * 9 + i)), py + c * b[1], c * b[2], c * b[2] * 0.85, 0, 0, Math.PI * 2); g.fill();
+      });
+      return;
+    }
     if (tile === 'mountain') {
       g.fillStyle = '#6d625b';
       g.beginPath(); g.moveTo(px + c * 0.02, py + c); g.lineTo(px + c * (0.42 + h * 0.12), py + c * 0.08); g.lineTo(px + c * 0.98, py + c); g.fill();
@@ -460,6 +467,7 @@
     }
     var door = AW.doorAt(W, x, y);
     if (door) drawDoor(door, px, py, c);
+    if (W.scene && inRect(W.scene, x, y)) return;   // まとめの場所の G には門を置かない（見えているその場所が、そのままステージになる）
     var nx = W.goal.some(function (m) { return m[0] === x && m[1] === y; }) && W.step >= 0 ? course()[W.step + 1] : null;
     if (nx) drawDoor({ x: x, y: y, ch: 'G', def: nx.map ? { name: MAPS.stepName(nx), to: { map: nx.map } } : { name: MAPS.stepName(nx), stage: nx.stage } }, px, py, c);
     else if (W.goal.some(function (m) { return m[0] === x && m[1] === y; })) {
@@ -597,6 +605,10 @@
       if (!p) rp[u.id] = { x: u.x, y: u.y };
       else { p.x += (u.x - p.x) * sp; p.y += (u.y - p.y) * sp; }
     });
+    if (enc && enc.cut && enc.me && enc.phase !== 'watch' && enc.phase !== 'back' && W.unitId && rp[W.unitId]) {   // 魔法使いは、盤面のはじめの場所へ跳ぶ
+      var hop = enc.phase === 'burst' ? Math.max(0, Math.min(1, (enc.t - enc.t0 - 0.35) / 0.4)) : 1, q = rp[W.unitId];
+      q.x = enc.from.x + (enc.me[0] - enc.from.x) * hop; q.y = enc.from.y + (enc.me[1] - enc.from.y) * hop - (enc.from.x === enc.me[0] && enc.from.y === enc.me[1] ? 0 : Math.sin(hop * Math.PI) * 0.6);
+    }
     // カメラ
     var me = AW.lead(W), mp = me && rp[me.id] ? rp[me.id] : { x: W.start[0], y: W.start[1] };
     var tx = (mp.x + 0.5) * c - vw / 2, ty = (mp.y + 0.5) * c - vh / 2;
@@ -611,7 +623,14 @@
     var y0 = Math.max(0, Math.floor(cam.y / c) - 1), y1 = Math.min(W.h - 1, Math.ceil((cam.y + vh) / c) + 1);
     // 突入: 穴を真ん中に、画面が吸いこまれていく
     encAt = null;
-    if (enc) {
+    if (enc && enc.cut) {
+      // 切り取り: 四角が、盤面の場所へ動きながら大きくなる
+      var rc = enc.cut, z1 = enc.board ? Math.min(enc.board.h / (rc.h * c), enc.board.w / (rc.w * c)) : Math.min(vh * 0.8 / (rc.h * c), vw * 0.6 / (rc.w * c));
+      var e1 = enc.pull * enc.pull * (3 - 2 * enc.pull), zz = 1 + (z1 - 1) * e1;
+      var ax = X0 + (rc.x + rc.w / 2) * c, ay = Y0 + (rc.y + rc.h / 2) * c;
+      var bx = enc.board ? enc.board.x + enc.board.w / 2 : vw * 0.35, by = enc.board ? enc.board.y + enc.board.h / 2 : vh / 2;
+      g.translate(ax + (bx - ax) * e1, ay + (by - ay) * e1); g.scale(zz, zz); g.translate(-ax, -ay);
+    } else if (enc) {
       encAt = { x: X0 + (enc.x + 0.5) * c, y: Y0 + (enc.y + 0.62) * c };
       var z = 1 + 2.2 * enc.pull * enc.pull;
       if (z > 1) { g.translate(encAt.x, encAt.y); g.scale(z, z); g.translate(-encAt.x, -encAt.y); }
@@ -620,6 +639,7 @@
     for (var y = y0; y <= y1; y++) for (var x = x0; x <= x1; x++) {
       var kk = x + ',' + y, hd = hold[kk], tile = R.getTile(W.s, x, y);
       if (hd) { if (ft < hd.until) tile = hd.tile; else delete hold[kk]; }
+      tile = sceneTile(x, y) || tile;
       drawTile(tile, x, y, X0 + x * c, Y0 + y * c, c);
       drawMarks(X0 + x * c, Y0 + y * c, c, x, y);
     }
@@ -667,7 +687,9 @@
     });
     // ユニット（下の行から順に）
     var units = W.s.units.slice().sort(function (a, b) { return (rp[a.id] ? rp[a.id].y : a.y) - (rp[b.id] ? rp[b.id].y : b.y); });
+    drawScene(X0, Y0, c);
     units.forEach(function (u) {
+      if (enc && enc.cut && enc.phase !== 'watch' && u.id !== W.unitId && u.kind !== 'rock' && inRect(enc.cut, u.x, u.y)) return;   // 切り取る四角にいたスライムは、よける
       var p = rp[u.id], px = X0 + p.x * c, py = Y0 + p.y * c;
       looks[u.id] = { side: u.side, kind: u.kind, adv: u.adv, facing: u.facing };
       if (u.side === 'enemy' && u.adv && u.adv.kind === 'foe') drawFoe(u, px, py, c, false);
@@ -733,6 +755,7 @@
     });
     labels = [];
     // 当たったとき、画面のふちを赤く
+    if (enc && enc.cut) drawCut(X0, Y0, c, vw, vh);
     var hurt = fx.filter(function (f) { return f.type === 'hurt' && ft >= f.t0; })[0];
     if (hurt) { g.fillStyle = 'rgba(255,0,0,' + (0.25 * (1 - (ft - hurt.t0) / 0.3)) + ')'; g.fillRect(0, 0, vw, vh); }
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -792,6 +815,11 @@
     if (leaving) return;
     if (r.kind === 'map') { setWorld(r.world); return; }
     if (r.kind === 'title') { location.href = 'index.html'; return; }
+    if (r.kind === 'stage' && r.world && r.world === W && ST.find(r.stage)) {   // まとめ: ページを移らず、今いる場所の上で始める
+      W.advanced = false;
+      AW.goalEncounter(W, r.stage, r.step);
+      return;
+    }
     if (r.kind === 'stage') {
       try { localStorage.setItem(TRIP_KEY, JSON.stringify({ world: r.world ? AW.save(r.world) : null, step: r.step })); } catch (e) { /* 控えられなくても区画へは行ける */ }
       leaving = { t0: ft, name: r.name || '' };
@@ -810,6 +838,7 @@
   //   pull   画面が穴に吸いこまれて暗くなる。窓の用意ができるまでそのまま
   //   open   暗がりの真ん中から、ステージが開く → battle 遊んでいる間、外は止まっている
   //   close  ステージが穴へ閉じる → back 穴から外へ吐き出される
+  //   ステージに cut（地図のどこを切り取ったか）があるときは、吸いこむ代わりに切り取る: burst で敵と魔法使いが盤面のマスへ跳ぶ → pull で四角の外が暗くなり、四角が盤面の場所へ寄る → open でそのまま盤面に変わる。戻るときは逆
   //   秒数は「見せ方の速さ」（view.fx）を掛ける
   var enc = null, encAt = null;
   var ENC_SEC = { burst: 1.15, pull: 0.65, open: 0.6, close: 0.45, back: 0.55 }, ENC_WAIT = 15;   // ENC_WAIT: これだけ待っても窓が開かなければ、外へ戻る（秒）
@@ -819,7 +848,9 @@
     var en = W.encounter, st = ST.find(en.stage), foes = [];
     if (st) st.def.enemies.forEach(function (e) { foes.push(LOOK.url({ side: 'enemy', stand: (e[3] || {}).stand, facing: 'down' }, st.look)); });
     else foes = [0, 1, 2].map(function () { return LOOK.url({ side: 'enemy', stand: 'x', facing: 'down' }, { x: 'slime-roam' }); });
-    enc = { x: en.x, y: en.y, first: en.first, phase: 'watch', t: 0, t0: 0, pull: 0, ready: false, result: null, frame: null,
+    var me = AW.lead(W), cut = st && st.cut && st.cut.map === W.mapId ? { x: st.cut.x, y: st.cut.y, w: st.def.rows[0].length, h: st.def.rows.length } : null;
+    enc = { x: en.x, y: en.y, first: en.first, goal: !!en.goal, step: en.step, stage: en.stage, cut: cut, board: null, from: me ? { x: me.x, y: me.y } : null,
+      me: cut && [cut.x + st.def.allies[0][1], cut.y + st.def.allies[0][2]], at: cut && st.def.enemies.map(function (e) { return [cut.x + e[1], cut.y + e[2]]; }), phase: 'watch', t: 0, t0: 0, pull: 0, ready: false, result: null, frame: null,
       foes: foes.map(function (src) { var im = new Image(); if (src) im.src = src; return im; }) };
     dropKeys();
     document.body.classList.add('entering');   // ⚙ と操作の案内をしまう
@@ -834,10 +865,11 @@
   function dropKeys() { held = []; keysDown = {}; shootHeld = false; shiftOn = false; tapDir = null; shootTap = false; swapTap = false; }
   window.addEventListener('message', function (e) {
     if (!enc || !enc.frame || e.source !== enc.frame.contentWindow || !e.data || e.data.caffilia !== 'adventure') return;   // 自分の窓からだけ
-    if (e.data.what === 'ready') enc.ready = true;
+    if (e.data.what === 'ready') { enc.ready = true; if (enc.phase === 'watch' || enc.phase === 'burst') enc.board = e.data.board || null; }   // 動きはじめてからは、行き先を変えない
     else if (e.data.what === 'clear' || e.data.what === 'leave') enc.result = e.data.what;
   });
   function iris(k) {   // 0: 閉じている、1: 全部見える
+    if (enc.cut) { battle.style.pointerEvents = k >= 1 ? '' : 'none'; battle.style.opacity = k >= 1 ? '' : String(Math.max(0.004, k)); return; }   // 切り取り: 同じ場所が、そのまま盤面に変わる
     var x = encAt ? encAt.x : window.innerWidth / 2, y = encAt ? encAt.y : window.innerHeight / 2;
     var far = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
     battle.style.opacity = ''; battle.style.pointerEvents = '';
@@ -850,9 +882,10 @@
       var busy = Object.keys(hold).length || fx.some(function (f) { return f.type === 'wind' || f.type === 'spread'; });
       if ((a > (enc.first ? 0.45 : 0.15) && !busy) || a > 2) {
         encGo(enc.first ? 'burst' : 'pull');
-        if (enc.first) { shake = { t0: ft, amp: 8 }; puff(enc.x, enc.y, 'rubble', 22); puff(enc.x, enc.y, 'smoke', 14); }
+        if (enc.goal) shake = { t0: ft, amp: 5 };
+        else if (enc.first) { shake = { t0: ft, amp: 8 }; puff(enc.x, enc.y, 'rubble', 22); puff(enc.x, enc.y, 'smoke', 14); }
       }
-    } else if (enc.phase === 'burst') { if (k >= 1) encGo('pull'); }
+    } else if (enc.phase === 'burst') { if (k >= 1 && (!enc.cut || enc.ready || enc.result || a > 4)) encGo('pull'); }   // 切り取り: 盤面の場所が分かってから動きだす
     else if (enc.phase === 'pull') {
       enc.pull = k;
       if (k >= 1 && enc.result) finishEncounter();   // 開く前に戻ってきた（ステージが見つからない）
@@ -863,18 +896,86 @@
       if (k >= 1) { encGo('battle'); enc.frame.contentWindow.focus(); enc.frame.contentWindow.postMessage({ caffilia: 'adventure', what: 'opened' }, '*'); }
     } else if (enc.phase === 'battle') { if (enc.result) encGo('close'); }
     else if (enc.phase === 'close') { iris(Math.pow(1 - k, 2)); if (k >= 1) finishEncounter(); }
-    else if (enc.phase === 'back') { enc.pull = Math.pow(1 - k, 2); if (k >= 1) { enc = null; document.body.classList.remove('entering'); } }
+    else if (enc.phase === 'back') { enc.pull = Math.pow(1 - k, 2); if (k >= 1) endEncounter(); }
+  }
+  function endEncounter() {
+    var was = enc;
+    enc = null; document.body.classList.remove('entering');
+    if (was.goal && was.result === 'clear') follow(AW.stepAt(S, course(), was.step + 1, W));   // まとめをクリア: 順番の次へ（最後なら、ここまで）
+  }
+  // ---- 切り取り（オーナー 12/27「アドベンチャーステージの一部分を切り取ってストラテジーさせる感じ」）
+  function inRect(r, x, y) { return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; }
+  // まとめの場所の地形: 始まるまでは、ステージのはじめの姿のまま。クリアしたあとは、枯れ草が燃えている
+  function sceneTile(x, y) {
+    if (!W.scene || !inRect(W.scene, x, y)) return null;
+    var t = MAPS.LEGEND[W.map.rows[y][x]] || 'empty';
+    return t === 'thicket' && W.scene.done ? 'smallfire' : t;
+  }
+  // まとめの場所の敵: 始まる前から、その場所に立って見えている
+  var sceneArt = {};
+  function artOf(stage) {
+    if (!sceneArt[stage]) { var st = ST.find(stage); sceneArt[stage] = st.def.enemies.map(function (e) { var im = new Image(); im.src = LOOK.url({ side: 'enemy', stand: (e[3] || {}).stand, facing: e[4] || 'down' }, st.look); return im; }); }
+    return sceneArt[stage];
+  }
+  function standFoe(im, x, y, X0, Y0, c, size) {   // x・y: 足もと（マス）
+    if (!im.complete || !im.naturalWidth) return;
+    var s = c * size;
+    g.fillStyle = 'rgba(0,0,0,0.3)'; g.beginPath(); g.ellipse(X0 + x * c, Y0 + y * c, s * 0.36, s * 0.08, 0, 0, Math.PI * 2); g.fill();
+    g.drawImage(im, X0 + x * c - s / 2, Y0 + y * c - s * 1.2, s, s * 1.2);
+  }
+  function drawScene(X0, Y0, c) {
+    if (!W.scene || W.scene.done || (enc && enc.goal)) return;
+    var st = ST.find(W.scene.stage), art = artOf(W.scene.stage);
+    st.def.enemies.forEach(function (e, i) { standFoe(art[i], W.scene.x + e[1] + 0.5, W.scene.y + e[2] + 0.95, X0, Y0, c, 0.95); });
+  }
+  // 切り取りの敵: 穴から、盤面で立つマスへ跳ぶ（まとめでは、もう立っている。気づいて跳ねる）
+  function drawCutFoes(X0, Y0, c) {
+    if (enc.phase === 'watch' && !enc.goal) return;
+    if (enc.phase === 'close' || enc.phase === 'back') { if (enc.result === 'clear' || !enc.goal) return; }
+    var a = enc.t - enc.t0 + (enc.phase === 'burst' || enc.phase === 'watch' ? 0 : 9);
+    enc.foes.map(function (im, i) { return { im: im, i: i, to: enc.at[i] }; }).sort(function (p, q) { return p.to[1] - q.to[1]; }).forEach(function (f) {
+      var k = enc.goal || !enc.first ? 1 : Math.max(0, Math.min(1, (a - 0.12 - f.i * 0.13) / 0.45));
+      if (k <= 0 || (enc.phase === 'watch' && !enc.goal)) return;
+      var wake = enc.goal && enc.phase === 'burst' ? Math.abs(Math.sin(Math.min(1, Math.max(0, (a - 0.1 - f.i * 0.1) / 0.35)) * Math.PI)) * 0.4 : 0;
+      var x = enc.x + (f.to[0] - enc.x) * k + 0.5, y = enc.y + (f.to[1] - enc.y) * k + 0.95;
+      standFoe(f.im, x, y - (k < 1 ? Math.sin(k * Math.PI) * 1.1 : wake), X0, Y0, c, 0.35 + 0.6 * k);
+    });
+    if (enc.phase === 'burst') drawBang(X0, Y0, c, a);
+  }
+  // 四角の外を暗くして、中にマスの線を引く
+  function drawCut(X0, Y0, c, vw, vh) {
+    var r = enc.cut, k = enc.phase === 'burst' ? Math.max(0, Math.min(1, (enc.t - enc.t0 - 0.55) / 0.5)) * 0.35 : enc.phase === 'watch' ? 0 : enc.phase === 'back' ? enc.pull : 0.35 + 0.65 * enc.pull;
+    if (k <= 0) return;
+    var x = X0 + r.x * c, y = Y0 + r.y * c, w = r.w * c, h = r.h * c, far = vw + vh + 4000;
+    g.save();
+    g.fillStyle = 'rgba(33,26,23,' + k + ')';
+    g.beginPath(); g.rect(x - far, y - far, w + far * 2, h + far * 2); g.rect(x, y, w, h); g.fill('evenodd');
+    var l = Math.min(1, k * 2.5);
+    g.strokeStyle = 'rgba(62,53,49,' + l + ')'; g.lineWidth = c * 0.04;
+    g.beginPath();
+    for (var i = 1; i < r.w; i++) { g.moveTo(x + i * c, y); g.lineTo(x + i * c, y + h); }
+    for (var j = 1; j < r.h; j++) { g.moveTo(x, y + j * c); g.lineTo(x + w, y + j * c); }
+    g.stroke();
+    g.strokeStyle = 'rgba(255,226,160,' + l * (1 - 0.6 * enc.pull) + ')'; g.lineWidth = c * 0.07; g.strokeRect(x, y, w, h);
+    g.restore();
+  }
+  // 魔法使いの「！」
+  function drawBang(X0, Y0, c, a) {
+    var me = AW.lead(W), p = me && rp[me.id];
+    if (p && a > 0.2) { g.fillStyle = '#ffd23f'; g.font = 'bold ' + Math.round(c * 0.55) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillText('!', X0 + (p.x + 0.5) * c, Y0 + (p.y - 0.25 - 0.25 * Math.max(0, 1 - (a - 0.2) * 5)) * c); }
   }
   // 窓を閉じて、外の続きへ
   function finishEncounter() {
     battle.hidden = true; battle.innerHTML = ''; enc.frame = null;
     window.focus(); dropKeys();
     AW.settle(W, S, enc.result);
+    if (enc.goal && enc.result === 'clear' && W.scene) W.scene.done = true;
     hold = {};
     enc.pull = 1; encGo('back');
   }
   // 飛び出す敵: 穴から放物線で、まわりへ
   function drawBurst(X0, Y0, c) {
+    if (enc && enc.cut) { drawCutFoes(X0, Y0, c); return; }
     if (!enc || !enc.first || (enc.phase !== 'burst' && enc.phase !== 'pull')) return;
     var a = enc.t - enc.t0 + (enc.phase === 'pull' ? ENC_SEC.burst : 0), n = enc.foes.length;
     // 飛び出す先は、魔法使いと反対の側に横に並ぶ
@@ -889,9 +990,7 @@
       g.fillStyle = 'rgba(0,0,0,0.3)'; g.beginPath(); g.ellipse(X0 + x * c, Y0 + fy0 * c, s * 0.36, s * 0.08, 0, 0, Math.PI * 2); g.fill();
       g.drawImage(im, X0 + x * c - s / 2, Y0 + y * c - s * 1.2, s, s * 1.2);
     });
-    // 魔法使いの「！」
-    var me = AW.lead(W), p = me && rp[me.id];
-    if (p && a > 0.2) { g.fillStyle = '#ffd23f'; g.font = 'bold ' + Math.round(c * 0.55) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillText('!', X0 + (p.x + 0.5) * c, Y0 + (p.y - 0.25 - 0.25 * Math.max(0, 1 - (a - 0.2) * 5)) * c); }
+    drawBang(X0, Y0, c, a);
   }
   // 穴が広がって、画面をのみこむ
   function drawSwallow(vw, vh, c) {
