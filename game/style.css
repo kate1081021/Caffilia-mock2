@@ -1596,3 +1596,38 @@ html.q-symbols #btnUndo::before { content: "↶"; font-size: 20px; }
 html.q-symbols #btnShoot::before { content: "◎"; font-size: 20px; }
 html.q-symbols #btnWait::before { content: "‖"; font-size: 20px; }
 html.q-symbols #btnGo::before { content: "▶"; font-size: 24px; }
+
+/* ---------------------------------------------------------------
+ * 外の仕掛けから突入したステージ（オーナー 12/26「違和感なくステージに突入」。ui.js の ADV_IN）:
+ *   地面・まわりの色を外（adventure/）と同じにする。欄（右上・右下）は読みやすさを優先して今の色のまま。設定の色より優先する
+ * --------------------------------------------------------------- */
+html.adv-in { --bg: #211a17 !important; --board-frame: #3e3531 !important; --t-empty: #5a4840 !important; }
+html.adv-in .topbar { background: #2c2421; border-color: #5b4a42; }
+/* 炎・小さな炎も、外と同じ「地面の上に立つ炎」に */
+html.adv-in .t-fire, html.adv-in .t-smallfire { --flame: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='f' x1='0' y1='1' x2='0' y2='0'%3E%3Cstop offset='0' stop-color='%23ff4d00'/%3E%3Cstop offset='.6' stop-color='%23ff9f1a'/%3E%3Cstop offset='1' stop-color='%23ffe66b'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cg fill='url(%23f)'%3E%3Cpath d='M6 92Q0 55 22 28Q42 58 36 92Z'/%3E%3Cpath d='M34 92Q28 42 52 6Q74 48 66 92Z'/%3E%3Cpath d='M64 92Q58 58 80 30Q100 58 94 92Z'/%3E%3C/g%3E%3C/svg%3E"); }
+html.adv-in .t-fire { background: var(--flame) center / 96% 96% no-repeat, #8a4a2c; }
+html.adv-in .t-smallfire { background: var(--flame) center 70% / 52% 52% no-repeat, #6e4a34; }
+/* 小さい画面: 外は1画面で遊べるので、突入したステージも、盤面とさわる欄をスクロールなしで見せる（12/26） */
+@media (max-width: 980px) and (orientation: landscape) {
+  html.adv-in .layout { flex-direction: row; align-items: stretch; gap: 10px; padding: 10px; }
+  html.adv-in .side { flex: 0 0 300px; position: relative; min-height: 290px; }
+  html.adv-in .play-side { position: absolute; inset: 0; }
+  html.adv-in .play-top { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  html.adv-in .ctrl-panel { flex: none; }
+  html.adv-in .board { width: min(calc(100vw - 350px), calc((100vh - var(--above, 90px)) * var(--n) / var(--vrows, var(--rows)))); }
+}
+@media (max-width: 980px) and (orientation: portrait) {
+  html.adv-in .play-side .ctrl-panel { order: -1; }
+}
+@media (max-width: 980px) and (max-height: 440px) and (orientation: landscape) {
+  html.adv-in .side { min-height: 250px; }
+  html.adv-in .play-top { display: none; }   /* 敵の HP と予告は、盤面でも見える */
+  html.adv-in .ctrl-panel .dirpad { grid-template-columns: repeat(3, 44px); grid-template-rows: repeat(3, 44px); }
+}
+/* 勝った: 味方の色を戻して、2回跳ねる（12/26） */
+html.adv-won .unit.ally.acted { opacity: 1; }
+html.view-depth.adv-won .unit.ally.has-img .u-img { animation: adv-hop .42s ease-out 2; }
+@keyframes adv-hop { 45% { translate: 0 -22%; } }
+/* 一番上の段の敵の頭が、上のバーに隠れないように空ける（12/27） */
+@media (min-width: 981px) { html.adv-in .board-area { padding-top: 46px; } }
+@media (max-width: 980px) { html.adv-in .board-area { padding-top: 26px; } }
