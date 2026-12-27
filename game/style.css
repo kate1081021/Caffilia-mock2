@@ -1628,3 +1628,6 @@ html.adv-in .t-smallfire { background: var(--flame) center 70% / 52% 52% no-repe
 html.adv-won .unit.ally.acted { opacity: 1; }
 html.view-depth.adv-won .unit.ally.has-img .u-img { animation: adv-hop .42s ease-out 2; }
 @keyframes adv-hop { 45% { translate: 0 -22%; } }
+/* 一番上の段の敵の頭が、上のバーに隠れないように空ける（12/27） */
+@media (min-width: 981px) { html.adv-in .board-area { padding-top: 46px; } }
+@media (max-width: 980px) { html.adv-in .board-area { padding-top: 26px; } }

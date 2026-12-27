@@ -3207,9 +3207,16 @@
   function refKind(ref) { return String(ref).slice(0, String(ref).indexOf(':')); }
   function refId(ref) { return String(ref).slice(String(ref).indexOf(':') + 1); }
   // 並びの1つが、今あるステージか（みんなのステージが読めないときは見つからない）
+  // 外の仕掛けのステージの盤面。既存のチュートリアルを使うもの（from）は、今の中身（置き場所か控え）を優先し、なければ手元の写し。出さない文字だけ外に合わせる
+  function advDef(as) {
+    var t = as.from && isTutId(as.from) ? SIO.clone(R.findPreset(as.from)) : null;
+    if (!t || !SIO.build(R, t).ok) return as.def;
+    t.quiet = as.def.quiet;
+    return t;
+  }
   function refOk(ref) {
     if (refKind(ref) === 'tut') return isTutId(refId(ref));
-    if (refKind(ref) === 'adv') { var as = window.ADV_STAGES && window.ADV_STAGES.find(ref); return !!(as && SIO.build(R, as.def).ok); }
+    if (refKind(ref) === 'adv') { var as = window.ADV_STAGES && window.ADV_STAGES.find(ref); return !!(as && SIO.build(R, advDef(as)).ok); }
     var rec = refKind(ref) === 'all' ? app.shared.stages[refId(ref)] : null;
     return !!(rec && SIO.build(R, rec.def).ok);
   }
@@ -3218,7 +3225,7 @@
   // 並びの1つを読む。みんなのステージは、チュートリアルと同じ道で読む（R.PRESETS に足して loadScenario）
   function loadRef(ref) {
     if (refKind(ref) === 'adv') {   // 外の仕掛けのステージ（adventure/stages.js）。みんなのステージと同じ道で読む
-      var as = window.ADV_STAGES.find(ref), def = SIO.clone(as.def);
+      var as = window.ADV_STAGES.find(ref), def = SIO.clone(advDef(as));
       def.id = ref; def.custom = true; def.tutorial = true;
       registerStage(def, fillTexts(as.texts, def.name));
       loadScenario(ref);

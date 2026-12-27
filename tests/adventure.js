@@ -458,7 +458,14 @@ test('枯れ草: 風だけでは開かない。炎に風を当てて、燃え広
   var S = S0(), W = AW.build(S, KAZAN);
   place(W, 35, 2, 'right'); run(W, S, 0.05, { shoot: true }); eq(W.encounter, null, '風だけ');
   eq(R.getTile(W.s, 36, 2), 'thicket');
-  var G = openKazan(); eq(G.W.encounter.stage, 'adv:narabi');
+  var G = openKazan(); eq(G.W.encounter.stage, 'adv:dryer');
+  // 区間3 の応用: 下から上へ燃え広がらせる
+  S = S0(); W = AW.build(S, KAZAN); place(W, 53, 14, 'up'); run(W, S, 0.05, { shoot: true });
+  eq([W.encounter.ch, W.encounter.stage], ['y', 'adv:narabi']);
+});
+test('風・ドライヤーの写しは、もとのチュートリアルと同じ盤面', function () {
+  var src = require('./golden/tutorials.json').stages.filter(function (s) { return s.key === AST.LIST.dryer.from; })[0].def, d = AST.LIST.dryer.def;
+  ['name', 'rows', 'allies', 'enemies', 'template'].forEach(function (k) { eq(d[k], src[k], k); });
 });
 test('仕掛けが燃えても、火は山に届かない（火山が増えない）', function () {
   var G = openKazan(); AW.settle(G.W, G.S, 'leave');
@@ -471,7 +478,7 @@ test('クリア: 穴は静まり、仲間が元気になって、そこが立ち
   var G = openOshi(); AW.lead(G.W).hp = 2;
   AW.settle(G.W, G.S, 'clear');
   eq(G.W.encounter, null); eq(AW.lead(G.W).hp, G.S.player.hp); eq(G.W.checkpoint, [9, 5]);
-  eq(AW.found(G.W, ['oshi', 'kazan']), { n: 1, all: 2 });
+  eq(AW.found(G.W, ['oshi', 'kazan']), { n: 1, all: 3 });
   run(G.W, G.S, 1, { shoot: true, dir: 'left' }); eq(G.W.encounter, null);
   eq([AW.lead(G.W).x, AW.lead(G.W).y], [9, 5], '上を歩ける');
 });
